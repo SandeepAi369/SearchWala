@@ -231,8 +231,8 @@ branch. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **Glama Directory:** [glama.ai/mcp/servers/SandeepAi369/SearchWala](https://glama.ai/mcp/servers/SandeepAi369/SearchWala)
 - **[Full reference](docs/REFERENCE.md):** all 19 engines, the stealth TLS
   layer, extraction benchmarks, ranking, every API endpoint and every setting
-- **[Engineering log](docs/IMPLEMENTATION_BLUEPRINT.md):** the v7 → v8.3
-  rebuild, bug by bug
+- **[Engineering log](docs/ENGINEERING_LOG.md):** the v7 → v8.3
+  rebuild in Rust, bug by bug ([web version](https://sandeepai369.github.io/SearchWala/engineering-log/))
 
 ## Development
 
