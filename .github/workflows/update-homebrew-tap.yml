@@ -1,0 +1,59 @@
+name: Update Homebrew Tap
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to sync (defaults to latest GitHub Release)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-homebrew-tap
+  cancel-in-progress: false
+
+jobs:
+  update-tap:
+    name: Sync Formula/searchwala.rb to SandeepAi369/homebrew-tap
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve release tag and sync Homebrew tap
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${EVENT_TAG}}"
+          if [ -z "${TAG}" ]; then
+            TAG=$(python3 - <<'PY'
+          import json, os, urllib.request
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['SOURCE_REPO']}/releases/latest",
+              headers={
+                  "User-Agent": "SearchWala-HomebrewSync/1.0",
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              print(json.loads(resp.read().decode("utf-8"))["tag_name"])
+          PY
+            )
+          fi
+          python3 scripts/generate_homebrew_formula.py \
+            --tag "${TAG}" \
+            --repo "${SOURCE_REPO}" \
+            --push-tap

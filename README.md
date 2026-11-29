@@ -131,7 +131,21 @@ Measured on 20 hand-labelled queries against live engines, Deep reaches
 
 ## Quick start
 
-### Install from crates.io (recommended)
+### Install via Homebrew (macOS & Linux)
+
+```bash
+brew install SandeepAi369/tap/searchwala
+searchwala              # open http://127.0.0.1:8000 (web UI + /mcp)
+searchwala mcp          # or run as a zero-dependency stdio MCP server
+```
+
+### Install prebuilt binary with cargo-binstall
+
+```bash
+cargo binstall searchwala
+```
+
+### Install from crates.io
 
 ```bash
 cargo install searchwala

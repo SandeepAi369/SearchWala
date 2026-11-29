@@ -21,10 +21,11 @@ Releasing a new version requires **zero manual git tags, zero manual `cargo publ
 - If `v<version>` is new, it automatically:
   1. Auto-syncs `server.json` and workspace `Cargo.lock` if needed.
   2. Runs the release quality gate (`cargo fmt --check`, `cargo clippy --release --all-targets -- -D warnings`, `cargo test --release`).
-  3. Builds `searchwala-linux-amd64` + `checksums-sha256.txt`.
+  3. Builds `searchwala-linux-amd64`, `searchwala-v<version>-x86_64-unknown-linux-gnu.tar.gz`, cross-platform macOS/Windows release archives, and `checksums-sha256.txt`.
   4. Publishes `searchwala` to **crates.io** using the `CARGO_REGISTRY_TOKEN` GitHub Actions secret (idempotent).
   5. Creates the clean `v<version>` git tag and **GitHub Release** with auto-generated notes and binary assets.
   6. Publishes `io.github.SandeepAi369/searchwala` to the **Official MCP Registry** via GitHub Actions OIDC (`mcp-publisher login github-oidc`, idempotent).
+  7. Refreshes combined `checksums-sha256.txt` and updates `Formula/searchwala.rb` in `SandeepAi369/homebrew-tap` (using the `HOMEBREW_TAP_TOKEN` secret).
 
 If a downstream registry has a transient outage, re-run **Auto Publish Release** via `workflow_dispatch` — every step is idempotent and only completes unfinished targets.
 

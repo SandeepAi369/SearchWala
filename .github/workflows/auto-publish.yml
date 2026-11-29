@@ -176,13 +176,16 @@ jobs:
           cargo clippy --release --all-targets -- -D warnings
           cargo test --release
 
-      - name: Build Linux release binary and SHA-256 checksum
+      - name: Build Linux release binary, archive, and SHA-256 checksums
         run: |
           set -euo pipefail
           cargo build --release --bin searchwala
-          mkdir -p /tmp/release-assets
+          mkdir -p /tmp/release-assets /tmp/release-stage
           cp target/release/searchwala /tmp/release-assets/searchwala-linux-amd64
-          (cd /tmp/release-assets && sha256sum searchwala-linux-amd64 > checksums-sha256.txt)
+          cp target/release/searchwala /tmp/release-stage/searchwala
+          ARCHIVE="searchwala-v${RELEASE_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          tar -C /tmp/release-stage -czf "/tmp/release-assets/${ARCHIVE}" searchwala
+          (cd /tmp/release-assets && sha256sum searchwala-linux-amd64 "${ARCHIVE}" > checksums-sha256.txt)
           cat /tmp/release-assets/checksums-sha256.txt
 
       - name: Publish crate to crates.io (idempotent)
@@ -221,7 +224,7 @@ jobs:
             done
           fi
 
-      - name: Create tag and GitHub Release with binary assets
+      - name: Create tag and GitHub Release with Linux assets
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
@@ -230,6 +233,7 @@ jobs:
           make_latest: true
           files: |
             /tmp/release-assets/searchwala-linux-amd64
+            /tmp/release-assets/searchwala-v*-x86_64-unknown-linux-gnu.tar.gz
             /tmp/release-assets/checksums-sha256.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -262,3 +266,175 @@ jobs:
             mcp-publisher login github-oidc
             mcp-publisher publish server.json
           fi
+
+  release-cross-binaries:
+    name: Build & attach ${{ matrix.target }} archive
+    needs: [check-version, publish]
+    if: needs.check-version.outputs.should_release == 'true'
+    continue-on-error: true
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            archive: tar.gz
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.check-version.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-release-
+
+      - name: Install Windows native dependencies (BoringSSL)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install -y nasm
+          }
+          if (Test-Path "C:\Program Files\NASM") {
+            Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files\NASM"
+          }
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            Add-Content -Path $env:GITHUB_ENV -Value "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+          }
+
+      - name: Build and package Unix archive
+        if: runner.os != 'Windows'
+        env:
+          RELEASE_VERSION: ${{ needs.check-version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --release --bin searchwala --target "${TARGET}"
+          mkdir -p release-assets release-stage
+          cp "target/${TARGET}/release/searchwala" release-stage/searchwala
+          tar -C release-stage -czf "release-assets/searchwala-v${RELEASE_VERSION}-${TARGET}.tar.gz" searchwala
+
+      - name: Build and package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.check-version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release --bin searchwala --target $env:TARGET
+          New-Item -ItemType Directory -Force -Path release-assets, release-stage | Out-Null
+          Copy-Item "target\$($env:TARGET)\release\searchwala.exe" "release-stage\searchwala.exe"
+          Compress-Archive -Path "release-stage\searchwala.exe" -DestinationPath "release-assets\searchwala-v$($env:RELEASE_VERSION)-$($env:TARGET).zip" -Force
+
+      - name: Attach archive to GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.check-version.outputs.tag }}
+          files: release-assets/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sync-checksums-and-homebrew:
+    name: Refresh checksums & sync Homebrew tap
+    needs: [check-version, publish, release-cross-binaries]
+    if: always() && needs.check-version.outputs.should_release == 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.check-version.outputs.tag }}
+          persist-credentials: false
+
+      - name: Regenerate combined checksums-sha256.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.check-version.outputs.tag }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, urllib.request
+
+          repo = os.environ["SOURCE_REPO"]
+          tag = os.environ["RELEASE_TAG"]
+          token = os.environ["GITHUB_TOKEN"]
+          headers = {
+              "User-Agent": "SearchWala-AutoPublish/1.0",
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+          }
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases/tags/{tag}",
+              headers=headers,
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              release = json.loads(resp.read().decode("utf-8"))
+
+          lines = []
+          for asset in sorted(release.get("assets", []), key=lambda a: a["name"]):
+              name = asset["name"]
+              if name == "checksums-sha256.txt":
+                  continue
+              dl_req = urllib.request.Request(
+                  asset["browser_download_url"],
+                  headers={"User-Agent": "SearchWala-AutoPublish/1.0"},
+              )
+              h = hashlib.sha256()
+              with urllib.request.urlopen(dl_req, timeout=120) as dl:
+                  while True:
+                      chunk = dl.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      h.update(chunk)
+              lines.append(f"{h.hexdigest()}  {name}")
+
+          out = pathlib.Path("/tmp/checksums-sha256.txt")
+          out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(out.read_text(encoding="utf-8"))
+          PY
+
+      - name: Upload refreshed checksums-sha256.txt
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.check-version.outputs.tag }}
+          files: /tmp/checksums-sha256.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync SandeepAi369/homebrew-tap formula
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ needs.check-version.outputs.tag }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/generate_homebrew_formula.py \
+            --tag "${RELEASE_TAG}" \
+            --repo "${SOURCE_REPO}" \
+            --push-tap

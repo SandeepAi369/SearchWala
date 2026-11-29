@@ -10,6 +10,11 @@ repository = "https://github.com/SandeepAi369/SearchWala"
 keywords = ["mcp", "ai-search", "ai-agents", "web-scraper", "self-hosted"]
 categories = ["command-line-utilities", "web-programming"]
 exclude = ["patches/", "assets/", "AGENTS.md", "CLAUDE.md", ".local/"]
+default-run = "searchwala"
+
+[features]
+default = ["dev-bins"]
+dev-bins = []
 
 [lib]
 name = "searchwala"
@@ -24,14 +29,17 @@ path = "src/main.rs"
 [[bin]]
 name = "eval"
 path = "src/bin/eval.rs"
+required-features = ["dev-bins"]
 
 [[bin]]
 name = "intent_probe"
 path = "src/bin/intent_probe.rs"
+required-features = ["dev-bins"]
 
 [[bin]]
 name = "highlight_probe"
 path = "src/bin/highlight_probe.rs"
+required-features = ["dev-bins"]
 
 [dependencies]
 # Async runtime
@@ -115,3 +123,12 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
