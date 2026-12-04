@@ -138,6 +138,30 @@ Engines that don't need impersonation (Wikipedia, Marginalia, OpenAlex,
 arXiv…) use a plain `reqwest` client. `STEALTH_MODE=on|off|auto` and
 `STEALTH_ENGINES` override the choice.
 
+### Optional proxies and high-volume scaling
+
+> [!NOTE]
+> **No proxies are required for individual local use.** SearchWala is completely free and works out of the box on a normal home connection using its built-in BoringSSL stealth layer—no proxy subscription, account, or API key needed.
+
+Proxies are only needed when running from shared cloud/VPS datacenter IPs (which some engines rate-limit or serve CAPTCHAs to) or operating high-volume automated and production MCP/API workloads. SearchWala supports rotating pools with automatic per-proxy cooldown on failure:
+
+```bash
+# Comma-separated proxy list (HTTP, HTTPS, or SOCKS5)
+PROXY_POOL="http://user:pass@proxy-host:port,socks5h://user:pass@proxy-host:port" searchwala
+
+# Or load one proxy URL per line from a file (lines starting with # are ignored)
+PROXY_POOL_FILE=/path/to/proxies.txt searchwala
+```
+
+> [!TIP]
+> **Official Proxy Partner**
+>
+> <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer"><img src="../assets/sponsors/byteful-logo.png" alt="Byteful" width="149" height="47" /></a>
+>
+> For high-volume pipelines and production workloads, we recommend **[Byteful](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship)**:
+>
+> Byteful supplies ethical residential, mobile, ISP, and datacenter proxies, plus scraping and AI automation tools. Use code `SEARCHWALA10`: 10% off residential proxies.
+
 ---
 
 ## Extraction: reading the page
@@ -361,7 +385,7 @@ All optional; the modes choose sensible budgets on their own.
 | `ALLOW_LOCAL_LLM` | `0` | `1` allows a loopback/private LLM `base_url` (local models) |
 | `ENGINES` | built-in roster | replace the general engine pool used by Auto and Deep |
 | `STEALTH_MODE` / `STEALTH_ENGINES` | `auto` / built-in | force TLS impersonation on/off, or choose which engines use it |
-| `PROXY_POOL` / `PROXY_POOL_FILE` / `TOR_PROXY_PORTS` | unset | outbound proxies for engine requests |
+| `PROXY_POOL` / `PROXY_POOL_FILE` / `TOR_PROXY_PORTS` | unset | outbound proxies for engine requests (see [Optional proxies and high-volume scaling](#optional-proxies-and-high-volume-scaling)) |
 | `HOST_MIN_INTERVAL_MS` | `400` | spacing between requests to one host |
 | `ENGINE_REQUEST_TIMEOUT_MS` | `4000` | per-request engine timeout (keep it below the mode's deadline) |
 | `ENGINE_QUARANTINE` | on | `off` keeps dispatching engines that return nothing |

@@ -206,18 +206,7 @@ Or connect over **Streamable HTTP** at `http://127.0.0.1:8000/mcp` (mounted auto
 
 Also exposes `search_status` and three read-only `searchwala://` resources (`modes`, `engines`, `cache`). See **[docs/MCP.md](docs/MCP.md)** for full schemas, SSE progress streaming, and configs for every client.
 
-## Proxies (Optional)
-
-For normal, day-to-day individual usage, SearchWala works completely fine out of the box without any proxies. However, if you run automated pipelines or high-volume queries, some search engines may enforce rate limits or serve CAPTCHAs—routing requests through rotating residential proxies helps keep results flowing smoothly.
-
-> [!TIP]
-> **Recommended Option: [Proxy-Seller](https://proxy-seller.com/?partner=EA74508F54AF4173)** *(Residential, ISP & Datacenter Proxies)*
->
-> Use this promo code at checkout for **10% off**:
-> ```text
-> SEARCHWALA
-> ```
-> *Affiliate Disclosure: This is an affiliate link—using it supports SearchWala's open-source development at no extra cost to you.*
+For high-volume or cloud deployments, optional proxy pooling (`PROXY_POOL` / `PROXY_POOL_FILE`) is documented in **[docs/REFERENCE.md](docs/REFERENCE.md#optional-proxies-and-high-volume-scaling)**.
 
 ## Security
 
@@ -269,6 +258,16 @@ Apache-2.0 © 2026 [SandeepCH](https://github.com/SandeepAi369). See [LICENSE](.
 
 ---
 
-## 💖 Sponsor & Support
+## Sponsors
 
-If you find this project useful, consider supporting my open-source work and systems research via [GitHub Sponsors](https://github.com/sponsors/SandeepAi369).
+<div align="center">
+  <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer">
+    <img src="assets/sponsors/byteful-banner-wide.png" alt="Byteful — Official Proxy Sponsor of SearchWala" width="840" />
+  </a>
+  <p>
+    Official Proxy Partner: <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer"><strong>Byteful</strong></a> — Use code <code>SEARCHWALA10</code> for 10% off residential proxies.
+  </p>
+  <p>
+    <sub>If you find this project useful, you can also support my open-source work and systems research individually via <a href="https://github.com/sponsors/SandeepAi369">GitHub Sponsors</a>.</sub>
+  </p>
+</div>

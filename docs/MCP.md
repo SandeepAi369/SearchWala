@@ -205,6 +205,6 @@ Agents can either:
 ## Environment Variables & Security
 
 - `MCP_STRICT_DOMAINS=1` — Changes the default for `strict_domains` from `false` to `true` when omitted by the caller.
-- Standard SearchWala search/cache variables (`SEARXNG_BASE_URL`, `PROXY_POOL`, `OPENALEX_MAILTO`, `CACHE`, `STEALTH_MODE`, etc.) work identically in MCP mode.
+- Standard SearchWala search/cache variables (`SEARXNG_BASE_URL`, `PROXY_POOL`, `OPENALEX_MAILTO`, `CACHE`, `STEALTH_MODE`, etc.) work identically in MCP mode. See [Optional proxies and high-volume scaling](REFERENCE.md#optional-proxies-and-high-volume-scaling) for production proxy configuration.
 - **SSRF protection:** `extract_url` enforces `ssrf::scrape_url_allowed`, `PublicOnlyResolver` (blocking DNS rebinding), and per-hop redirect validation unconditionally—loopback, private ranges, and cloud metadata endpoints (`169.254.169.254`, etc.) are always blocked.
 - **Localhost HTTP guard:** When `/mcp` is bound to loopback (`127.0.0.1`, `localhost`, `::1`), non-loopback `Host` headers and cross-origin browser `Origin` headers receive `403 Forbidden`.
