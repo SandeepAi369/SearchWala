@@ -89,6 +89,10 @@ CSS = """
   --code-bg: #161b22;
   --tip-border: #3fb950;
   --tip-bg: rgba(63, 185, 80, 0.08);
+  --btn-primary-bg: #f0f6fc;
+  --btn-primary-text: #0d1117;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-shadow: 0 4px 14px rgba(240, 246, 252, 0.16);
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -102,6 +106,10 @@ CSS = """
     --code-bg: #f6f8fa;
     --tip-border: #1a7f37;
     --tip-bg: rgba(26, 127, 55, 0.06);
+    --btn-primary-bg: #1f2328;
+    --btn-primary-text: #ffffff;
+    --btn-primary-hover: #2f353d;
+    --btn-primary-shadow: 0 4px 14px rgba(31, 35, 40, 0.18);
   }
 }
 * { box-sizing: border-box; }
@@ -161,7 +169,102 @@ nav.nav-links a.active {
 main.content {
   max-width: 960px;
   margin: 0 auto;
-  padding: 2rem 1.25rem 4rem;
+  padding: 1.5rem 1.25rem 4rem;
+}
+main.content > div[align="center"]:first-child h1 {
+  margin-top: 0.25rem;
+}
+.hero-cta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.25rem 0 1.4rem;
+}
+.btn-github-primary,
+.btn-hero-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 44px;
+  padding: 0.7rem 1.35rem;
+  border-radius: 8px;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.btn-github-primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  border: 1px solid transparent;
+  box-shadow: var(--btn-primary-shadow);
+}
+.btn-github-primary:hover {
+  background: var(--btn-primary-hover);
+  color: var(--btn-primary-text);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+.btn-hero-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.btn-hero-secondary:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+.btn-github-primary:focus-visible,
+.btn-hero-secondary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.btn-github-primary svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  fill: currentColor;
+}
+@media (max-width: 640px) {
+  .topbar-inner {
+    padding: 0.55rem 1rem;
+    gap: 0.45rem;
+  }
+  nav.nav-links a {
+    padding: 0.22rem 0.5rem;
+    font-size: 0.85rem;
+  }
+  main.content {
+    padding: 1rem 1rem 3rem;
+  }
+  main.content > div[align="center"]:first-child h1 {
+    font-size: 1.7rem;
+    margin-bottom: 0.5rem;
+  }
+  main.content > div[align="center"]:first-child h3 {
+    font-size: 1.05rem;
+    margin-top: 0.5rem;
+  }
+  .hero-cta {
+    margin: 1rem 0 1.15rem;
+  }
+}
+@media (max-width: 480px) {
+  .hero-cta {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .btn-github-primary,
+  .btn-hero-secondary {
+    width: 100%;
+  }
 }
 h1, h2, h3, h4 {
   line-height: 1.25;
@@ -171,7 +274,7 @@ h1, h2, h3, h4 {
 h1 { font-size: 2rem; border-bottom: 1px solid var(--border); padding-bottom: 0.45rem; }
 h2 { font-size: 1.45rem; border-bottom: 1px solid var(--border); padding-bottom: 0.3rem; }
 h3 { font-size: 1.15rem; }
-a { color: var(--accent); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
 a:hover { text-decoration: underline; }
 p, ul, ol { margin: 0.85rem 0; }
 li { margin: 0.3rem 0; }
@@ -294,6 +397,42 @@ def preprocess_markdown(text: str, src_rel: Path) -> str:
     return result
 
 
+GITHUB_ICON_SVG = (
+    '<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true" focusable="false">'
+    '<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 '
+    '0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 '
+    '1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 '
+    '0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 '
+    '1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 '
+    '3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 '
+    '8c0-4.42-3.58-8-8-8z"/>'
+    "</svg>"
+)
+
+HERO_CTA_HTML = (
+    '<div class="hero-cta" role="region" aria-label="Primary actions">'
+    f'<a class="btn-github-primary" href="{REPO_URL}" target="_blank" rel="noopener noreferrer">'
+    f"{GITHUB_ICON_SVG}<span>View Source Code</span>"
+    "</a>"
+    '<a class="btn-hero-secondary" href="#quick-start">Quick Start</a>'
+    "</div>"
+)
+
+
+def inject_home_hero_cta(body_html: str) -> str:
+    """Insert the prominent GitHub source CTA directly below the hero headline/subtitle."""
+    # Place right after the first lead paragraph following the hero heading(s).
+    pattern = re.compile(r"(<h1\b[^>]*>.*?</h1>(?:\s*<h[23]\b[^>]*>.*?</h[23]>)?\s*<p>.*?</p>)", re.DOTALL)
+    updated, count = pattern.subn(rf"\1\n{HERO_CTA_HTML}", body_html, count=1)
+    if count:
+        return updated
+    # Fallback: place right after the first <h1> if the lead paragraph structure changes.
+    updated, count = re.subn(r"(</h1>)", rf"\1\n{HERO_CTA_HTML}", body_html, count=1)
+    if count:
+        return updated
+    return f"{HERO_CTA_HTML}\n{body_html}"
+
+
 def render_page(page: dict[str, str], repo_root: Path) -> str:
     src_rel = Path(page["src"])
     raw = (repo_root / src_rel).read_text(encoding="utf-8")
@@ -309,6 +448,8 @@ def render_page(page: dict[str, str], repo_root: Path) -> str:
         ]
     )
     body_html = md.convert(prepared)
+    if page["nav_id"] == "home":
+        body_html = inject_home_hero_cta(body_html)
 
     has_mermaid = 'class="language-mermaid"' in body_html
     if has_mermaid:
@@ -333,7 +474,7 @@ def render_page(page: dict[str, str], repo_root: Path) -> str:
         f'<a href="{href}" class="{"active" if nid == page["nav_id"] else ""}">{html.escape(label)}</a>'
         for nid, label, href in NAV_ITEMS
     )
-    nav_html += f'\n<a href="{REPO_URL}" rel="noopener">GitHub</a>'
+    nav_html += f'\n<a href="{REPO_URL}" target="_blank" rel="noopener noreferrer">GitHub</a>'
 
     title = html.escape(page["title"])
     desc = html.escape(page["description"])
