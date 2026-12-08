@@ -1,0 +1,12 @@
+{
+  "name": "searchwala",
+  "version": "8.3.1",
+  "description": "Private 19-engine meta-search, domain-filtered web scraping, and focused extraction MCP server in a single Rust binary.",
+  "mcpServers": {
+    "searchwala": {
+      "description": "Zero-API-key multi-engine consensus web search and webpage extraction via SearchWala",
+      "command": "searchwala",
+      "args": ["mcp"]
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "name": "searchwala",
+  "displayName": "SearchWala MCP",
+  "version": "8.3.1",
+  "description": "Private 19-engine meta-search, domain-filtered web scraping, and focused extraction MCP server (zero API keys).",
+  "publisher": "SandeepAi369",
+  "homepage": "https://sandeepai369.github.io/SearchWala/",
+  "repository": "https://github.com/SandeepAi369/SearchWala",
+  "license": "Apache-2.0"
+}

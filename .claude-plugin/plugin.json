@@ -1,0 +1,11 @@
+{
+  "name": "searchwala",
+  "version": "8.3.1",
+  "description": "Private 19-engine meta-search, domain-filtered web scraping, and focused extraction MCP server (zero API keys).",
+  "author": {
+    "name": "SandeepCH",
+    "url": "https://github.com/SandeepAi369"
+  },
+  "repository": "https://github.com/SandeepAi369/SearchWala",
+  "license": "Apache-2.0"
+}

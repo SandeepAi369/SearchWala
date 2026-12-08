@@ -232,6 +232,30 @@ main.content > div[align="center"]:first-child h1 {
   flex-shrink: 0;
   fill: currentColor;
 }
+.mcp-install-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 1rem 0 1.15rem;
+}
+.mcp-install-badges a {
+  display: inline-flex;
+  align-items: center;
+  line-height: 0;
+  border-radius: 6px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.mcp-install-badges a:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+  text-decoration: none;
+}
+.mcp-install-badges img {
+  height: 32px;
+  width: auto;
+  border-radius: 6px;
+}
 @media (max-width: 640px) {
   .topbar-inner {
     padding: 0.55rem 1rem;

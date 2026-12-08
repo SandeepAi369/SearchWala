@@ -6,6 +6,34 @@ Because your connected AI agent handles reasoning and synthesis, SearchWala focu
 
 ---
 
+## One-Click Install for AI Agents
+
+> Install the `searchwala` binary first (`brew install SandeepAi369/tap/searchwala` or `cargo binstall searchwala`) — zero API keys needed.
+
+<p class="mcp-install-badges">
+  <a href="https://cursor.com/en/install-mcp?name=searchwala&config=eyJjb21tYW5kIjoic2VhcmNod2FsYSIsImFyZ3MiOlsibWNwIl19" target="_blank" rel="noopener noreferrer"><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add SearchWala MCP server to Cursor" height="32"></a>
+  <a href="https://vscode.dev/redirect/mcp/install?name=searchwala&config=%7B%22name%22%3A%22searchwala%22%2C%22command%22%3A%22searchwala%22%2C%22args%22%3A%5B%22mcp%22%5D%7D" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/VS_Code-Install_SearchWala_MCP-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="Install SearchWala MCP in VS Code" height="32"></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=searchwala&config=%7B%22name%22%3A%22searchwala%22%2C%22command%22%3A%22searchwala%22%2C%22args%22%3A%5B%22mcp%22%5D%7D&quality=insiders" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_SearchWala_MCP-24bfa5?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="Install SearchWala MCP in VS Code Insiders" height="32"></a>
+</p>
+
+Terminal agents (one command):
+
+```bash
+# Claude Code
+claude mcp add searchwala -- searchwala mcp
+
+# OpenAI Codex CLI
+codex mcp add searchwala -- searchwala mcp
+
+# Gemini CLI (or install as a Gemini CLI extension)
+gemini mcp add searchwala searchwala mcp
+gemini extensions install https://github.com/SandeepAi369/SearchWala
+```
+
+These use local `stdio` (`searchwala mcp`). For a shared/persistent HTTP server, point your client to the Streamable HTTP endpoint at `http://127.0.0.1:8000/mcp`.
+
+---
+
 ## Transports
 
 ### 1. Local `stdio` (Recommended for desktop & IDE agents)

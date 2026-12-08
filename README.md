@@ -186,7 +186,35 @@ curl -X POST localhost:8000/search -H 'Content-Type: application/json' \
 
 ## Built-in MCP Server (Zero Dependencies)
 
-SearchWala ships a native, zero-dependency **Model Context Protocol (MCP)** server in the same single Rust binary—**no search API key, no LLM API key, and no extra runtime required.** Connect Claude Desktop, Claude Code, Cursor, VS Code Copilot, Antigravity, Windsurf, Gemini CLI, or Codex over `stdio` with one entry:
+SearchWala ships a native, zero-dependency **Model Context Protocol (MCP)** server in the same single Rust binary—**no search API key, no LLM API key, and no extra runtime required.**
+
+### One-Click Install for AI Agents
+
+> Install the `searchwala` binary first (`brew install SandeepAi369/tap/searchwala` or `cargo binstall searchwala`) — zero API keys needed.
+
+<p class="mcp-install-badges">
+  <a href="https://cursor.com/en/install-mcp?name=searchwala&config=eyJjb21tYW5kIjoic2VhcmNod2FsYSIsImFyZ3MiOlsibWNwIl19" target="_blank" rel="noopener noreferrer"><img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add SearchWala MCP server to Cursor" height="32"></a>
+  <a href="https://vscode.dev/redirect/mcp/install?name=searchwala&config=%7B%22name%22%3A%22searchwala%22%2C%22command%22%3A%22searchwala%22%2C%22args%22%3A%5B%22mcp%22%5D%7D" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/VS_Code-Install_SearchWala_MCP-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="Install SearchWala MCP in VS Code" height="32"></a>
+  <a href="https://insiders.vscode.dev/redirect/mcp/install?name=searchwala&config=%7B%22name%22%3A%22searchwala%22%2C%22command%22%3A%22searchwala%22%2C%22args%22%3A%5B%22mcp%22%5D%7D&quality=insiders" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/VS_Code_Insiders-Install_SearchWala_MCP-24bfa5?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="Install SearchWala MCP in VS Code Insiders" height="32"></a>
+</p>
+
+Prefer a terminal? Add SearchWala in one command:
+
+```bash
+# Claude Code
+claude mcp add searchwala -- searchwala mcp
+
+# OpenAI Codex CLI
+codex mcp add searchwala -- searchwala mcp
+
+# Gemini CLI (or install as a Gemini CLI extension)
+gemini mcp add searchwala searchwala mcp
+gemini extensions install https://github.com/SandeepAi369/SearchWala
+```
+
+All 1-click links and commands above use local `stdio` (`searchwala mcp`). For a shared/persistent server, connect any MCP client over **Streamable HTTP** at `http://127.0.0.1:8000/mcp` (mounted automatically on `searchwala` / `searchwala serve`, or headless via `searchwala mcp --http`).
+
+Or paste into any MCP client config (Claude Desktop, Windsurf, Antigravity, Cline):
 
 ```json
 {
@@ -198,8 +226,6 @@ SearchWala ships a native, zero-dependency **Model Context Protocol (MCP)** serv
   }
 }
 ```
-
-Or connect over **Streamable HTTP** at `http://127.0.0.1:8000/mcp` (mounted automatically on `searchwala` / `searchwala serve`, or headless via `searchwala mcp --http`).
 
 - **On-Demand Webpage Scraping & Focused Extraction (`extract_url`):** Any connected AI agent can directly scrape and extract clean readable text, Markdown, and metadata from any specific public webpage (SSRF-guarded, 6-hour cache)—or pass an optional `query` to return only the top BM25+/MMR-ranked passages relevant to that question, keeping context lean.
 - **Full Multi-Source & Domain Control (`include_domains`, `exclude_domains`, `strict_domains`, `discovered_domains`):** `search_web` and `search_passages` gather consensus across 17+ independent engines and return a clean list of all discovered domains (`discovered_domains`). Agents can answer directly from SearchWala's consensus, drop noisy sites before scraping (`exclude_domains`), prioritize preferred domains while keeping organic answers intact (`strict_domains: false`, default), or drill strictly into chosen domains (`strict_domains: true`).
