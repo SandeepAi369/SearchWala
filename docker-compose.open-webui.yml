@@ -1,0 +1,44 @@
+# Drop-in Open WebUI + SearchWala stack (zero SearXNG settings.yml, zero API keys).
+# Start with:
+#   docker compose -f docker-compose.open-webui.yml up --build
+
+services:
+  searchwala:
+    build: .
+    ports:
+      - "7860:7860"
+    environment:
+      PORT: "7860"
+      BIND: "0.0.0.0"
+      RUST_LOG: "searchwala=info"
+    volumes:
+      - searchwala-data:/home/searchwala/.searchwala
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7860/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    ports:
+      - "3000:8080"
+    depends_on:
+      searchwala:
+        condition: service_healthy
+    environment:
+      ENABLE_WEB_SEARCH: "true"
+      WEB_SEARCH_ENGINE: "searxng"
+      ENABLE_RAG_WEB_SEARCH: "true"
+      RAG_WEB_SEARCH_ENGINE: "searxng"
+      SEARXNG_QUERY_URL: "http://searchwala:7860/search?q=<query>&format=json"
+    volumes:
+      - open-webui-data:/app/backend/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  searchwala-data:
+  open-webui-data:

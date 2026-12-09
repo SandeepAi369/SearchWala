@@ -357,6 +357,7 @@ first start and then removed.
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /search?q=<query>&format=json` | Stateless SearXNG-compatible JSON search for **Open WebUI**, **LibreChat**, **Dify**, and **Perplexica** (no LLM call, no chat DB writes). Accepts optional `categories` (`general`, `news`, `science`, `it`, `videos`, `social media`), `pageno`, `language`, `time_range`, and `safesearch`. Without `format=json`, `GET /search` continues serving the Web UI. Ready-to-run Compose stack: `docker compose -f docker-compose.open-webui.yml up --build` (`SEARXNG_QUERY_URL=http://searchwala:7860/search?q=<query>&format=json`). |
 | `POST /search` | Search, extract, and synthesize when `llm` is given. Nothing is saved unless the body has `"save": true` (the web UI sends it; scripts don't). Body: `query`, `focus_mode` (`fast` / `auto` / `deep` / `study` / `academic` / `reddit` / `youtube`), optional `domain`, `max_results` (clamped to the mode's range), `llm` `{provider, api_key, model, base_url?, timeout_ms?}` |
 | `POST /search/stream` | The same pipeline as Server-Sent Events: `plan`, `engines`, `sources`, `extracted`, `highlight`, `synthesizing`, then `result` (the full response) and `done` |
 | `POST /mcp` · `DELETE /mcp` | Model Context Protocol (Streamable HTTP) exposing `search_web`, `search_passages`, `extract_url`, `search_status`, and `searchwala://` resources (disable via `--no-mcp`, or run headless via `searchwala mcp --http`). See [MCP.md](MCP.md) |

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use axum::{
-    extract::{Json, Query},
+    extract::{Json, Query, RawQuery},
     http::StatusCode,
     response::{
         sse::{Event, Sse},
@@ -213,6 +213,33 @@ fn no_results_error(resp: &SearchResponse) -> (StatusCode, Json<serde_json::Valu
             "engines_queried": resp.engine_stats.engines_queried,
         })),
     )
+}
+
+/// GET /search — serves the embedded Web UI by default (`format` absent or
+/// `html`), or a stateless SearXNG-compatible JSON search response when
+/// `format=json` is requested (`GET /search?q=<query>&format=json`).
+///
+/// Leaves `POST /search` and the Web UI untouched, writes nothing to the chat
+/// database, and requires no LLM configuration.
+async fn get_search_handler(RawQuery(raw): RawQuery) -> axum::response::Response {
+    let params = searxng_compat::SearxngQuery::from_raw_query(raw.as_deref());
+    match params.requested_format() {
+        searxng_compat::GetSearchFormat::Html => root_handler().await.into_response(),
+        searxng_compat::GetSearchFormat::Json => {
+            if params.trimmed_query().is_none() {
+                return empty_query_error().into_response();
+            }
+            let resp = searxng_compat::execute_searxng_search(&params).await;
+            Json(resp).into_response()
+        }
+        searxng_compat::GetSearchFormat::Unsupported(fmt) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Unsupported format {fmt:?}; use format=json")
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// POST /search — the main endpoint. Mode via `focus_mode`, subject area via
@@ -692,6 +719,7 @@ async fn about_handler() -> impl IntoResponse {
             "OpenAI-compatible provider support"
         ],
         "endpoints": {
+            "GET /search?q=<query>&format=json": "SearXNG-compatible stateless JSON search",
             "POST /search": "Search and scrape",
             "POST /search/lite-llm": "Lite mode LLM synthesis",
             "POST /search/research-llm": "Iterative deep research",
@@ -1162,6 +1190,62 @@ async fn main() {
     }
 }
 
+fn build_app_router(
+    state: Arc<AppState>,
+    mcp_server: Option<mcp::McpServer>,
+    bind_host: String,
+) -> Router {
+    let mut app = Router::new()
+        .route("/", get(root_handler))
+        .route("/index.html", get(root_handler))
+        .route("/ui", get(root_handler))
+        .route("/about", get(about_handler))
+        .route("/health", get(health_handler))
+        .route("/config", get(config_handler))
+        .route("/search", get(get_search_handler).post(search_handler))
+        .route("/search/auto-llm", post(search_auto_llm_handler))
+        .route("/search/lite-llm", post(search_auto_llm_handler)) // backward compat
+        .route("/search/research-llm", post(search_research_llm_handler))
+        .route("/search/stream", post(stream_handler))
+        .route("/api/models", post(models_handler))
+        .route(
+            "/api/chats",
+            get(chats_list_handler).delete(chats_delete_all_handler),
+        )
+        .route(
+            "/api/chats/settings",
+            get(chats_settings_get_handler).put(chats_settings_put_handler),
+        )
+        .route("/api/chats/turns/{id}/stop", post(turn_stop_handler))
+        .route(
+            "/api/chats/{id}",
+            get(chat_get_handler)
+                .patch(chat_rename_handler)
+                .delete(chat_delete_handler),
+        )
+        .route("/api/tts", get(tts_handler))
+        .route("/health/engines", get(engine_health_handler))
+        .route("/health/cache", get(cache_stats_handler))
+        .with_state(state);
+
+    if let Some(mcp_srv) = mcp_server {
+        app = app.merge(mcp::http::mcp_routes(mcp_srv, bind_host));
+    }
+
+    let cors = CorsLayer::permissive().expose_headers([
+        axum::http::header::HeaderName::from_static(mcp::http::HEADER_SESSION_ID),
+        axum::http::header::HeaderName::from_static(mcp::http::HEADER_PROTOCOL_VERSION),
+    ]);
+
+    app
+        // v8.0: a handler panic used to abort the task with no response, so the
+        // client saw a bare connection reset. The UTF-8 byte-slice bugs in
+        // search.rs/llm.rs did exactly that on Hindi queries.
+        .layer(tower_http::catch_panic::CatchPanicLayer::new())
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(256 * 1024))
+        .layer(cors)
+}
+
 async fn run_http_server(
     port_override: Option<u16>,
     bind_override: Option<String>,
@@ -1188,7 +1272,9 @@ async fn run_http_server(
     tracing::info!("  Modes: fast, auto, deep, study, academic, reddit, youtube (+ domains)");
     tracing::info!("  Concurrency: {}", config::concurrency());
 
-    tracing::info!("  Features: Iterative Research, TempDb, saved conversations, MCP");
+    tracing::info!(
+        "  Features: Iterative Research, TempDb, saved conversations, MCP, SearXNG JSON"
+    );
     tracing::info!(
         "  MCP HTTP: {}",
         if enable_mcp { "/mcp" } else { "disabled" }
@@ -1216,7 +1302,11 @@ async fn run_http_server(
     // Spawn background cleanup for expired temp sessions
     cache::spawn_temp_db_cleaner(temp_db.clone());
 
-    let mcp_server = mcp::McpServer::new(temp_db.clone());
+    let mcp_server = if enable_mcp {
+        Some(mcp::McpServer::new(temp_db.clone()))
+    } else {
+        None
+    };
     let state = Arc::new(AppState {
         start_time: Instant::now(),
         temp_db,
@@ -1224,55 +1314,7 @@ async fn run_http_server(
         running: Default::default(),
     });
 
-    let mut app = Router::new()
-        .route("/", get(root_handler))
-        .route("/index.html", get(root_handler))
-        .route("/ui", get(root_handler))
-        .route("/about", get(about_handler))
-        .route("/health", get(health_handler))
-        .route("/config", get(config_handler))
-        .route("/search", get(root_handler).post(search_handler))
-        .route("/search/auto-llm", post(search_auto_llm_handler))
-        .route("/search/lite-llm", post(search_auto_llm_handler)) // backward compat
-        .route("/search/research-llm", post(search_research_llm_handler))
-        .route("/search/stream", post(stream_handler))
-        .route("/api/models", post(models_handler))
-        .route(
-            "/api/chats",
-            get(chats_list_handler).delete(chats_delete_all_handler),
-        )
-        .route(
-            "/api/chats/settings",
-            get(chats_settings_get_handler).put(chats_settings_put_handler),
-        )
-        .route("/api/chats/turns/{id}/stop", post(turn_stop_handler))
-        .route(
-            "/api/chats/{id}",
-            get(chat_get_handler)
-                .patch(chat_rename_handler)
-                .delete(chat_delete_handler),
-        )
-        .route("/api/tts", get(tts_handler))
-        .route("/health/engines", get(engine_health_handler))
-        .route("/health/cache", get(cache_stats_handler))
-        .with_state(state);
-
-    if enable_mcp {
-        app = app.merge(mcp::http::mcp_routes(mcp_server, bind_host.clone()));
-    }
-
-    let cors = CorsLayer::permissive().expose_headers([
-        axum::http::header::HeaderName::from_static(mcp::http::HEADER_SESSION_ID),
-        axum::http::header::HeaderName::from_static(mcp::http::HEADER_PROTOCOL_VERSION),
-    ]);
-
-    let app = app
-        // v8.0: a handler panic used to abort the task with no response, so the
-        // client saw a bare connection reset. The UTF-8 byte-slice bugs in
-        // search.rs/llm.rs did exactly that on Hindi queries.
-        .layer(tower_http::catch_panic::CatchPanicLayer::new())
-        .layer(tower_http::limit::RequestBodyLimitLayer::new(256 * 1024))
-        .layer(cors);
+    let app = build_app_router(state, mcp_server, bind_host.clone());
 
     let addr = format!("{}:{}", bind_host, port);
     tracing::info!("Listening on http://{}", addr);
@@ -1365,5 +1407,181 @@ mod cli_tests {
         assert!(parse_cli_args(&s(&["mcp", "--log-level", "verbose"])).is_err());
         assert!(parse_cli_args(&s(&["mcp", "--transport", "ws"])).is_err());
         assert!(parse_cli_args(&s(&["mcp", "--port", "8080"])).is_err());
+    }
+}
+
+#[cfg(test)]
+mod searxng_http_tests {
+    use super::*;
+
+    async fn spawn_test_app() -> String {
+        let state = Arc::new(AppState {
+            start_time: Instant::now(),
+            temp_db: cache::TempDb::new(),
+            chats: None,
+            running: Default::default(),
+        });
+        let app = build_app_router(state, None, "127.0.0.1".to_string());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local test listener");
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn get_search_preserves_ui_and_post_search_and_validates_params() {
+        let base = spawn_test_app().await;
+        let client = reqwest::Client::new();
+
+        // 1. GET /search (no format) -> Web UI HTML untouched
+        let ui_resp = client.get(format!("{base}/search")).send().await.unwrap();
+        assert_eq!(ui_resp.status(), StatusCode::OK);
+        let ct = ui_resp
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.contains("text/html"), "expected text/html, got {ct:?}");
+
+        // 2. GET /search?format=html -> Web UI HTML untouched
+        let html_resp = client
+            .get(format!("{base}/search?format=html"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(html_resp.status(), StatusCode::OK);
+
+        // 3. GET /search?format=json (missing q) -> 400 JSON error
+        let missing_q = client
+            .get(format!("{base}/search?format=json"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing_q.status(), StatusCode::BAD_REQUEST);
+        let missing_body: serde_json::Value = missing_q.json().await.unwrap();
+        assert!(missing_body.get("error").is_some());
+
+        // 4. GET /search?q=%20%20&format=json (empty/whitespace q) -> 400 JSON error
+        let empty_q = client
+            .get(format!("{base}/search?q=%20%20&format=json"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(empty_q.status(), StatusCode::BAD_REQUEST);
+
+        // 5. Unsupported format -> 400 JSON error
+        let bad_fmt = client
+            .get(format!("{base}/search?q=rust&format=xml"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_fmt.status(), StatusCode::BAD_REQUEST);
+
+        // 6. POST /search still hits search_handler untouched
+        let post_resp = client
+            .post(format!("{base}/search"))
+            .json(&serde_json::json!({ "query": "   " }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(post_resp.status(), StatusCode::BAD_REQUEST);
+        let post_body: serde_json::Value = post_resp.json().await.unwrap();
+        assert_eq!(post_body["error"], "Query cannot be empty");
+    }
+
+    #[tokio::test]
+    async fn get_search_json_returns_searxng_schema_with_optional_params() {
+        let base = spawn_test_app().await;
+        let client = reqwest::Client::new();
+
+        // Seed SERP cache for all engines in the resolved Auto profile so this
+        // integration test exercises the real HTTP + consensus pipeline offline.
+        let query = "rust programming language";
+        let intel = query_intel::analyze_query(query);
+        let profile = modes::resolve(modes::Mode::Auto, modes::Domain::General, &intel, None);
+        let mut sub_queries = if profile.max_sub_queries > 1 && query_intel::multi_query_enabled() {
+            modes::facet_queries(query, &intel, profile.facets, profile.max_sub_queries)
+        } else {
+            vec![query.to_string()]
+        };
+        if sub_queries.is_empty() {
+            sub_queries.push(query.to_string());
+        }
+
+        for eng in &profile.engines {
+            for sq in &sub_queries {
+                cache_layer::put_serp(
+                    eng,
+                    sq,
+                    profile.page_budget,
+                    vec![
+                        RawSearchResult {
+                            url: "https://www.rust-lang.org/".to_string(),
+                            title: "Rust Programming Language".to_string(),
+                            snippet: "A language empowering everyone to build reliable and efficient software in Rust.".to_string(),
+                            engine: eng.clone(),
+                            rank_position: 1,
+                            published: None,
+                            full_text: None,
+                        },
+                        RawSearchResult {
+                            url: "https://doc.rust-lang.org/book/".to_string(),
+                            title: "The Rust Programming Language Book".to_string(),
+                            snippet: "Official book covering Rust programming language fundamentals and idioms.".to_string(),
+                            engine: eng.clone(),
+                            rank_position: 2,
+                            published: None,
+                            full_text: None,
+                        },
+                    ],
+                )
+                .await;
+            }
+        }
+
+        let resp = client
+            .get(format!(
+                "{base}/search?q=rust+programming+language&format=json&categories=general&pageno=1&language=en&time_range=month&safesearch=1&unknown_extra=ok"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let ct = resp
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(
+            ct.contains("application/json"),
+            "expected application/json, got {ct:?}"
+        );
+
+        let body: serde_json::Value = resp.json().await.unwrap();
+        assert_eq!(body["query"], query);
+        let results = body["results"]
+            .as_array()
+            .expect("results must be a JSON array");
+        assert!(!results.is_empty(), "expected non-empty SearXNG results");
+        assert_eq!(
+            body["number_of_results"].as_u64(),
+            Some(results.len() as u64)
+        );
+
+        let first = &results[0];
+        assert!(first["url"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("https://")));
+        assert!(first["title"].as_str().is_some_and(|t| !t.is_empty()));
+        assert!(first["content"].as_str().is_some_and(|c| !c.is_empty()));
+        assert_eq!(first["engine"], "searchwala");
+        assert!(first["engines"].as_array().is_some_and(|e| !e.is_empty()));
+        assert!(first["score"].as_f64().is_some_and(|s| s > 0.0));
+        assert_eq!(first["category"], "general");
     }
 }

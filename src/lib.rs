@@ -26,6 +26,7 @@ pub mod proxy_pool;
 pub mod query_intel;
 pub mod ranking;
 pub mod search;
+pub mod searxng_compat;
 pub mod ssrf;
 pub mod synthesis;
 #[cfg(test)]

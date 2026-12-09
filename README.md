@@ -234,6 +234,22 @@ Also exposes `search_status` and three read-only `searchwala://` resources (`mod
 
 For high-volume or cloud deployments, optional proxy pooling (`PROXY_POOL` / `PROXY_POOL_FILE`) is documented in **[docs/REFERENCE.md](docs/REFERENCE.md#optional-proxies-and-high-volume-scaling)**.
 
+## Drop-In SearXNG Replacement (Open WebUI / LibreChat)
+
+SearchWala exposes a stateless, zero-config SearXNG-compatible JSON endpoint at `GET /search?q=<query>&format=json`—no `settings.yml`, no secret key, and no API keys required. Point **Open WebUI**, **LibreChat**, **Dify**, or **Perplexica** directly at it:
+
+```text
+SEARXNG_QUERY_URL=http://127.0.0.1:8000/search?q=<query>&format=json
+```
+
+Or launch **Open WebUI + SearchWala** together in one command with the bundled Compose file ([docker-compose.open-webui.yml](docker-compose.open-webui.yml)):
+
+```bash
+docker compose -f docker-compose.open-webui.yml up --build
+```
+
+Open WebUI is then available at `http://localhost:3000` with SearchWala pre-wired as its web search backend (`http://searchwala:7860/search?q=<query>&format=json`).
+
 ## Security
 
 SearchWala relays your LLM key and fetches URLs from search results, so both
