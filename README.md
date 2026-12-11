@@ -23,7 +23,7 @@ any LLM or none.
 [![Author](https://img.shields.io/badge/author-SandeepCH-0A7CFF?logo=github)](https://github.com/SandeepAi369)
 [![Stars](https://img.shields.io/github/stars/SandeepAi369/SearchWala?style=social)](https://github.com/SandeepAi369/SearchWala/stargazers)
 
-<img src="assets/screenshots/3-answer.png" alt="SearchWala showing a cited AI answer next to its consensus-ranked sources" width="100%">
+<img src="assets/demo.webp" alt="SearchWala demo: typing a query, live multi-engine consensus search, streaming cited answer, and ranked sources sidebar" width="100%">
 
 </div>
 
