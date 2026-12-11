@@ -1,6 +1,6 @@
 {
   "name": "searchwala",
-  "version": "8.3.1",
+  "version": "8.4.0",
   "description": "Private 19-engine meta-search, domain-filtered web scraping, and focused extraction MCP server in a single Rust binary.",
   "mcpServers": {
     "searchwala": {
