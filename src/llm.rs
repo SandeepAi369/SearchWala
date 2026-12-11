@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use std::fmt::Write;
 use std::time::Duration;
 
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
+use wreq::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE};
 
 use crate::models::{LlmConfig, SourceResult};
 use crate::query_intel::{QueryIntelligence, QueryIntent};
@@ -840,17 +840,17 @@ fn extract_error_message(json: &serde_json::Value, _format: &ApiFormat) -> Strin
 /// ONE shared client. v7.0 called `build_http_client()` inside every
 /// `call_llm`, constructing a fresh TLS stack and connection pool per call —
 /// in research mode that is one client per batch.
-static LLM_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+static LLM_CLIENT: std::sync::OnceLock<wreq::Client> = std::sync::OnceLock::new();
 
-pub(crate) fn http_client() -> &'static reqwest::Client {
+pub(crate) fn http_client() -> &'static wreq::Client {
     LLM_CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        wreq::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(300))
             // A validated base_url must not be able to redirect us to an
             // address validation would have refused (169.254.169.254, LAN).
             // LLM APIs do not redirect POSTs.
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(wreq::redirect::Policy::none())
             .pool_max_idle_per_host(8)
             .tcp_nodelay(true)
             .build()
@@ -981,7 +981,7 @@ pub fn record_learned_token_limit(provider: &str, model: &str, raw_limit_tokens:
 }
 
 /// Inspects standard provider HTTP rate-limit headers to learn TPM / token ceilings dynamically.
-fn learn_rate_limits_from_headers(config: &LlmConfig, headers: &reqwest::header::HeaderMap) {
+fn learn_rate_limits_from_headers(config: &LlmConfig, headers: &wreq::header::HeaderMap) {
     for h_name in [
         "x-ratelimit-limit-tokens",
         "x-ratelimit-limit-tokens_usage_based",
@@ -2181,9 +2181,9 @@ pub async fn fetch_provider_models(
     };
     tracing::info!("Fetching models from: {}", models_url);
 
-    let client = reqwest::Client::builder()
+    let client = wreq::Client::builder()
         .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(wreq::redirect::Policy::none())
         .build()
         .map_err(|e| format!("client_error: {e}"))?;
 

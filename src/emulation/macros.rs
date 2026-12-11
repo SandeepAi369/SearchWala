@@ -11,10 +11,8 @@ macro_rules! define_enum {
         $(#[$meta])*
         #[non_exhaustive]
         #[derive(Clone, Copy, Hash, Debug, PartialEq, Eq)]
-        #[cfg_attr(feature = "emulation-serde", derive(Deserialize, Serialize))]
         pub enum $name {
             $(
-                #[cfg_attr(feature = "emulation-serde", serde(rename = $rename))]
                 $variant,
             )*
         }
@@ -60,10 +58,8 @@ macro_rules! define_enum {
         $(#[$meta])*
         #[non_exhaustive]
         #[derive(Clone, Copy, Hash, Debug, PartialEq, Eq)]
-        #[cfg_attr(feature = "emulation-serde", derive(Deserialize, Serialize))]
         pub enum $name {
             $(
-                #[cfg_attr(feature = "emulation-serde", serde(rename = $rename))]
                 $variant,
             )*
         }
@@ -116,19 +112,9 @@ macro_rules! header_chrome_accept {
 
 macro_rules! header_chrome_accept_encoding {
     ($headers:expr) => {
-        #[cfg(feature = "emulation-compression")]
-        $headers.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static("gzip, deflate, br"),
-        );
         $headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9"));
     };
     (zstd, $headers:expr) => {
-        #[cfg(feature = "emulation-compression")]
-        $headers.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static("gzip, deflate, br, zstd"),
-        );
         $headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.9"));
     };
 }
@@ -151,11 +137,6 @@ macro_rules! header_firefox_accept {
             ),
         );
         $headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.5"));
-        #[cfg(feature = "emulation-compression")]
-        $headers.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static("gzip, deflate, br"),
-        );
     };
     (zstd, $headers:expr) => {
         $headers.insert(
@@ -165,11 +146,6 @@ macro_rules! header_firefox_accept {
             ),
         );
         $headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("en-US,en;q=0.5"));
-        #[cfg(feature = "emulation-compression")]
-        $headers.insert(
-            ACCEPT_ENCODING,
-            HeaderValue::from_static("gzip, deflate, br, zstd"),
-        );
     };
 }
 

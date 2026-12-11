@@ -2277,12 +2277,12 @@ async fn dispatch_engines(
 // Scrape & Single-URL Extraction Pipeline — with SSRF guard & retry on 403/429/503
 // =============================================================================
 
-/// Shared lazily-initialized scrape client (SSRF-guarded, pooled across calls).
-static SCRAPE_CLIENT: std::sync::LazyLock<reqwest::Client> =
+/// Shared lazily-initialized scrape client (SSRF-guarded, BoringSSL emulated, pooled across calls).
+static SCRAPE_CLIENT: std::sync::LazyLock<wreq::Client> =
     std::sync::LazyLock::new(build_scrape_client);
 
 /// Access the shared SSRF-guarded scrape client.
-pub fn shared_scrape_client() -> &'static reqwest::Client {
+pub fn shared_scrape_client() -> &'static wreq::Client {
     &SCRAPE_CLIENT
 }
 
@@ -2301,7 +2301,7 @@ pub async fn fetch_and_extract_url(
 }
 
 async fn scrape_url(
-    client: &reqwest::Client,
+    client: &wreq::Client,
     url: &str,
     timeout: Duration,
     max_bytes: usize,
@@ -2323,7 +2323,7 @@ async fn scrape_url(
 }
 
 async fn fetch_and_extract_with_client(
-    client: &reqwest::Client,
+    client: &wreq::Client,
     raw_url: &str,
     opts: &FetchExtractOptions,
     enforce_ssrf: bool,
@@ -2374,15 +2374,17 @@ async fn fetch_and_extract_with_client(
     }
 
     let attempt =
-        fetch_and_extract_attempt(client, &target_url, opts, enforce_ssrf, youtube_mode).await;
+        fetch_and_extract_attempt(client, &target_url, opts, enforce_ssrf, youtube_mode, false)
+            .await;
     let (final_url, extracted) = match attempt {
         Ok(ok) => ok,
         Err(ExtractError::AntiBotBlocked { .. }) => {
-            // ── Retry once with fresh browser profile after jitter ──
+            // ── Retry once with fresh browser TLS/HTTP2 profile after jitter ──
             let delay = config::random_jitter_ms(200, 500);
             tokio::time::sleep(Duration::from_millis(delay)).await;
-            tracing::debug!("Retry after block: {}", target_url);
-            fetch_and_extract_attempt(client, &target_url, opts, enforce_ssrf, youtube_mode).await?
+            tracing::debug!("Retry after block with rotated emulation: {}", target_url);
+            fetch_and_extract_attempt(client, &target_url, opts, enforce_ssrf, youtube_mode, true)
+                .await?
         }
         Err(err) => return Err(err),
     };
@@ -2403,20 +2405,22 @@ async fn fetch_and_extract_with_client(
 }
 
 async fn fetch_and_extract_attempt(
-    client: &reqwest::Client,
+    client: &wreq::Client,
     target_url: &str,
     opts: &FetchExtractOptions,
     enforce_ssrf: bool,
     youtube_mode: bool,
+    rotate_emulation: bool,
 ) -> Result<(String, crate::extractor::Extracted), ExtractError> {
-    // Accept-Encoding is NOT set by hand: reqwest advertises exactly what it
-    // can decode (the Phase-1 zstd fix), and a manual header would override it.
-    let mut req = client.get(target_url).header(
-        "Accept",
-        "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    );
+    // Let wreq's browser emulation own User-Agent, Sec-CH-UA, Sec-Fetch, and
+    // Accept-Encoding so TLS/HTTP2/header fingerprints stay mutually consistent.
+    let mut req = client
+        .get(target_url)
+        .header("Accept-Language", "en-US,en;q=0.9");
 
-    req = config::apply_browser_headers(req, target_url);
+    if rotate_emulation {
+        req = req.emulation(crate::emulation::Emulation::weighted_random());
+    }
 
     if !opts.timeout.is_zero() {
         req = req.timeout(opts.timeout);
@@ -2429,13 +2433,12 @@ async fn fetch_and_extract_attempt(
             if e.is_timeout() {
                 return Err(ExtractError::Timeout);
             }
-            let msg = e.to_string();
-            if msg.contains("no public address") {
+            if crate::ssrf::error_chain_contains(&e, "no public address") {
                 return Err(ExtractError::BlockedBySsrf(
                     "host resolved to a non-public IP address".into(),
                 ));
             }
-            return Err(ExtractError::NetworkError(msg));
+            return Err(ExtractError::NetworkError(e.to_string()));
         }
     };
 
@@ -2450,10 +2453,11 @@ async fn fetch_and_extract_attempt(
     if resp.status().is_redirection() {
         if let Some(loc) = resp
             .headers()
-            .get(reqwest::header::LOCATION)
+            .get(wreq::header::LOCATION)
             .and_then(|v| v.to_str().ok())
         {
-            if let Ok(resolved) = resp.url().join(loc) {
+            if let Ok(resolved) = url::Url::parse(&resp.uri().to_string()).and_then(|u| u.join(loc))
+            {
                 if !crate::ssrf::scrape_url_allowed(&resolved) {
                     return Err(ExtractError::BlockedBySsrf(format!(
                         "redirect target rejected: {}",
@@ -2469,7 +2473,7 @@ async fn fetch_and_extract_attempt(
         return Err(ExtractError::HttpStatus { status });
     }
 
-    let final_url = resp.url().to_string();
+    let final_url = resp.uri().to_string();
     let content_type = resp
         .headers()
         .get("content-type")
@@ -2615,7 +2619,7 @@ fn plain_text_title(text: &str, url: &str) -> String {
 
 /// Plain fetch + extract for a secondary URL (the AMP variant). No retries.
 async fn fetch_amp_fallback(
-    client: &reqwest::Client,
+    client: &wreq::Client,
     url: &str,
     opts: &FetchExtractOptions,
     enforce_ssrf: bool,
@@ -2623,10 +2627,7 @@ async fn fetch_amp_fallback(
     if enforce_ssrf && !url::Url::parse(url).is_ok_and(|u| crate::ssrf::scrape_url_allowed(&u)) {
         return None;
     }
-    let mut req = client
-        .get(url)
-        .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8");
-    req = config::apply_browser_headers(req, url);
+    let mut req = client.get(url).header("Accept-Language", "en-US,en;q=0.9");
     if !opts.timeout.is_zero() {
         req = req.timeout(opts.timeout);
     }
@@ -2719,15 +2720,16 @@ fn extract_youtube_json_ld(html: &str) -> Option<String> {
 // HTTP Client Builders
 // =============================================================================
 
-/// Build a properly configured scrape client.
-fn build_scrape_client() -> reqwest::Client {
-    reqwest::Client::builder()
+/// Build a properly configured scrape client with BoringSSL browser emulation
+/// and strict SSRF protections (`PublicOnlyResolver` + per-hop redirect guard).
+fn build_scrape_client() -> wreq::Client {
+    wreq::Client::builder()
+        .emulation(crate::emulation::Emulation::weighted_random())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .redirect(crate::ssrf::scrape_redirect_policy(5))
         .dns_resolver(std::sync::Arc::new(crate::ssrf::PublicOnlyResolver))
         .pool_max_idle_per_host(12)
-        .user_agent(config::random_user_agent())
         .tcp_nodelay(true)
         .cookie_store(true)
         .gzip(true)
@@ -3397,12 +3399,12 @@ mod mcp_foundation_tests {
         format!("http://{}", addr)
     }
 
-    fn local_test_client() -> reqwest::Client {
-        reqwest::Client::builder()
+    fn local_test_client() -> wreq::Client {
+        wreq::Client::builder()
             .timeout(Duration::from_secs(5))
             .redirect(crate::ssrf::scrape_redirect_policy(5))
             .build()
-            .expect("test reqwest client")
+            .expect("test wreq client")
     }
 
     #[tokio::test]

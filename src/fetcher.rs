@@ -50,11 +50,11 @@ fn request_timeout() -> Duration {
 }
 
 /// Insert `extra` into a HeaderMap with REPLACE semantics.
-fn set_headers(map: &mut reqwest::header::HeaderMap, extra: &[(&str, &str)]) -> Result<(), String> {
+fn set_headers(map: &mut wreq::header::HeaderMap, extra: &[(&str, &str)]) -> Result<(), String> {
     for (k, v) in extra {
-        let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+        let name = wreq::header::HeaderName::from_bytes(k.as_bytes())
             .map_err(|e| format!("bad header name {k}: {e}"))?;
-        let value = reqwest::header::HeaderValue::from_str(v)
+        let value = wreq::header::HeaderValue::from_str(v)
             .map_err(|e| format!("bad header value for {k}: {e}"))?;
         map.insert(name, value); // insert == replace
     }
@@ -63,10 +63,10 @@ fn set_headers(map: &mut reqwest::header::HeaderMap, extra: &[(&str, &str)]) -> 
 
 #[derive(Clone)]
 pub enum Fetcher {
-    /// Plain reqwest — fine for indie engines and JSON APIs that do not
-    /// fingerprint TLS.
-    Plain(reqwest::Client),
-    /// wreq + BoringSSL — real browser JA4 + HTTP/2 SETTINGS fingerprint.
+    /// Plain wreq (BoringSSL, no browser TLS/HTTP2 profile) — for indie engines
+    /// and JSON APIs (Wikipedia, OpenAlex, arXiv, Wiby, Marginalia).
+    Plain(wreq::Client),
+    /// Stealth wreq (BoringSSL + in-repo browser JA4 + HTTP/2 SETTINGS profile).
     Stealth(wreq::Client),
 }
 
@@ -105,18 +105,21 @@ impl Fetcher {
         crate::host_gate::acquire(url).await;
         match self {
             Fetcher::Plain(c) => {
-                let rb = crate::config::apply_browser_headers(c.get(url), url);
-                // Build the Request, then REPLACE (not append) the extras.
-                // reqwest's RequestBuilder::header appends, so setting `Accept`
-                // twice sends two Accept lines — not what a browser does, and
-                // some JSON APIs content-negotiate badly on it.
-                let mut req = rb.build().map_err(|e| e.to_string())?;
+                let mut req = c
+                    .get(url)
+                    .header(
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    )
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                    .map_err(|e| e.to_string())?;
                 set_headers(req.headers_mut(), extra)?;
                 let resp = with_timeout(c.execute(req))
                     .await?
                     .map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
-                let final_url = resp.url().to_string();
+                let final_url = resp.uri().to_string();
                 let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
                 Ok(Fetched {
                     status,
@@ -125,21 +128,19 @@ impl Fetcher {
                 })
             }
             Fetcher::Stealth(c) => {
-                // IMPORTANT: wreq-util's Emulation already installs a
-                // *consistent* User-Agent + Sec-CH-UA suite matched to the TLS
-                // and HTTP/2 fingerprint. We deliberately do NOT override them.
-                //
-                // v7.0's hand-written profiles claimed Chrome 155 while
-                // `Emulation::Chrome147` set a Chrome-147 TLS fingerprint. A
-                // UA/TLS mismatch is a STRONGER bot signal than no spoofing at
-                // all — it is exactly the inconsistency WAFs look for.
-                let mut rb = c.get(url).header("Accept-Language", "en-US,en;q=0.9");
-                for (k, v) in extra {
-                    rb = rb.header(*k, *v);
-                }
-                let resp = with_timeout(rb.send()).await?.map_err(|e| e.to_string())?;
+                // IMPORTANT: `crate::emulation` already installs a consistent
+                // User-Agent + Sec-CH-UA suite matched to the TLS and HTTP/2
+                // fingerprint. We deliberately do NOT override them.
+                let mut req = c
+                    .get(url)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                set_headers(req.headers_mut(), extra)?;
+                let resp = with_timeout(c.execute(req))
+                    .await?
+                    .map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
-                // wreq exposes `uri()`, not `url()`.
                 let final_url = resp.uri().to_string();
                 let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
                 Ok(Fetched {
@@ -160,14 +161,22 @@ impl Fetcher {
         crate::host_gate::acquire(url).await;
         match self {
             Fetcher::Plain(c) => {
-                let rb = crate::config::apply_browser_headers(c.post(url), url);
-                let mut req = rb.form(form).build().map_err(|e| e.to_string())?;
+                let mut req = c
+                    .post(url)
+                    .header(
+                        "Accept",
+                        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    )
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .form(form)
+                    .build()
+                    .map_err(|e| e.to_string())?;
                 set_headers(req.headers_mut(), extra)?;
                 let resp = with_timeout(c.execute(req))
                     .await?
                     .map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
-                let final_url = resp.url().to_string();
+                let final_url = resp.uri().to_string();
                 let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
                 Ok(Fetched {
                     status,
@@ -176,11 +185,14 @@ impl Fetcher {
                 })
             }
             Fetcher::Stealth(c) => {
-                let mut rb = c.post(url).header("Accept-Language", "en-US,en;q=0.9");
-                for (k, v) in extra {
-                    rb = rb.header(*k, *v);
-                }
-                let resp = with_timeout(rb.form(form).send())
+                let mut req = c
+                    .post(url)
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .form(form)
+                    .build()
+                    .map_err(|e| e.to_string())?;
+                set_headers(req.headers_mut(), extra)?;
+                let resp = with_timeout(c.execute(req))
                     .await?
                     .map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
@@ -272,21 +284,15 @@ fn sniff_meta_charset(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
 // Client builders
 // ============================================================================
 
-/// Plain reqwest client.
-///
-/// NOTE on compression: we enable gzip/brotli/deflate/zstd and let reqwest
-/// emit `Accept-Encoding` itself. v7.0 hand-wrote the header with `zstd` in
-/// two of three randomized variants while the client had no zstd support, so
-/// zstd-serving origins (increasingly common behind Cloudflare) returned
-/// bodies reqwest could not decode — silent, intermittent zero-result runs.
-pub fn build_plain_client(proxy: Option<&str>) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
+/// Plain wreq client (no browser TLS/HTTP2 emulation) for indie engines & JSON APIs.
+pub fn build_plain_client(proxy: Option<&str>) -> wreq::Client {
+    let mut builder = wreq::Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(16))
-        .redirect(reqwest::redirect::Policy::limited(10))
+        .redirect(wreq::redirect::Policy::limited(10))
         .pool_max_idle_per_host(10)
         .cookie_store(true)
-        .user_agent(crate::config::random_user_agent())
+        .user_agent(crate::config::PLAIN_USER_AGENT)
         .tcp_nodelay(true)
         .gzip(true)
         .brotli(true)
@@ -295,7 +301,7 @@ pub fn build_plain_client(proxy: Option<&str>) -> reqwest::Client {
         .https_only(false);
 
     if let Some(proxy_url) = proxy {
-        match reqwest::Proxy::all(proxy_url) {
+        match wreq::Proxy::all(proxy_url) {
             Ok(cfg) => builder = builder.proxy(cfg),
             Err(err) => tracing::warn!("Invalid proxy {}: {}", proxy_url, err),
         }

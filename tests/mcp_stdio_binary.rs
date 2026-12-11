@@ -278,7 +278,7 @@ async fn mcp_http_binary_headless_serves_health_and_mcp_zero_env() {
     }
     let _guard = KillOnDrop(child);
 
-    let client = reqwest::Client::new();
+    let client = wreq::Client::new();
     let health_url = format!("http://127.0.0.1:{port}/health");
     let mcp_url = format!("http://127.0.0.1:{port}/mcp");
 

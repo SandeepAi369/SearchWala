@@ -1435,7 +1435,7 @@ mod searxng_http_tests {
     #[tokio::test]
     async fn get_search_preserves_ui_and_post_search_and_validates_params() {
         let base = spawn_test_app().await;
-        let client = reqwest::Client::new();
+        let client = wreq::Client::new();
 
         // 1. GET /search (no format) -> Web UI HTML untouched
         let ui_resp = client.get(format!("{base}/search")).send().await.unwrap();
@@ -1496,7 +1496,7 @@ mod searxng_http_tests {
     #[tokio::test]
     async fn get_search_json_returns_searxng_schema_with_optional_params() {
         let base = spawn_test_app().await;
-        let client = reqwest::Client::new();
+        let client = wreq::Client::new();
 
         // Seed SERP cache for all engines in the resolved Auto profile so this
         // integration test exercises the real HTTP + consensus pipeline offline.

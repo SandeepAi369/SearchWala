@@ -192,8 +192,8 @@ pub fn scrape_url_allowed(u: &Url) -> bool {
 /// be reached.
 pub struct PublicOnlyResolver;
 
-impl reqwest::dns::Resolve for PublicOnlyResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+impl wreq::dns::Resolve for PublicOnlyResolver {
+    fn resolve(&self, name: wreq::dns::Name) -> wreq::dns::Resolving {
         Box::pin(async move {
             let host = name.as_str().to_string();
             let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
@@ -203,20 +203,39 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
             if addrs.is_empty() {
                 return Err(format!("{host}: no public address").into());
             }
-            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+            Ok(Box::new(addrs.into_iter()) as wreq::dns::Addrs)
         })
     }
 }
 
+/// Walk an error and its `source()` chain, returning true if any formatted
+/// message contains `needle`. Needed because `wreq::Error`'s `Display` wraps
+/// underlying DNS errors (e.g. `PublicOnlyResolver`'s `"no public address"`)
+/// as `client error (Connect)` in the top-level string.
+pub fn error_chain_contains(err: &(dyn std::error::Error + 'static), needle: &str) -> bool {
+    let mut cur: Option<&dyn std::error::Error> = Some(err);
+    while let Some(e) = cur {
+        if e.to_string().contains(needle) {
+            return true;
+        }
+        cur = e.source();
+    }
+    false
+}
+
 /// Redirect policy for scraping: at most `max` hops, each re-checked.
-pub fn scrape_redirect_policy(max: usize) -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= max {
+pub fn scrape_redirect_policy(max: usize) -> wreq::redirect::Policy {
+    wreq::redirect::Policy::custom(move |attempt| {
+        if attempt.previous.len() >= max {
             attempt.error("too many redirects")
-        } else if !scrape_url_allowed(attempt.url()) {
-            attempt.stop()
         } else {
-            attempt.follow()
+            let allowed =
+                url::Url::parse(&attempt.uri.to_string()).is_ok_and(|u| scrape_url_allowed(&u));
+            if !allowed {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
         }
     })
 }
@@ -383,5 +402,24 @@ mod tests {
                 "{u} must be allowed"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn wreq_public_only_resolver_blocks_localhost_and_redirect_policy_blocks_loopback() {
+        let client = wreq::Client::builder()
+            .dns_resolver(std::sync::Arc::new(PublicOnlyResolver))
+            .redirect(scrape_redirect_policy(5))
+            .build()
+            .expect("wreq SSRF client");
+
+        let err = client
+            .get("http://localhost:80/")
+            .send()
+            .await
+            .expect_err("PublicOnlyResolver must reject localhost");
+        assert!(
+            error_chain_contains(&err, "no public address"),
+            "unexpected error for localhost: {err:?}"
+        );
     }
 }

@@ -12,6 +12,7 @@ pub mod chats;
 pub mod config;
 pub mod copilot;
 pub mod deep_reader;
+pub mod emulation;
 pub mod engines;
 pub mod eval;
 pub mod extractor;

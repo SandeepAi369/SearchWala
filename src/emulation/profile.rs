@@ -2,29 +2,26 @@
 
 pub mod chrome;
 pub mod firefox;
-pub mod okhttp;
 pub mod opera;
 pub mod safari;
 
 use typed_builder::TypedBuilder;
-#[cfg(feature = "emulation-compression")]
-use wreq::header::ACCEPT_ENCODING;
 use wreq::{
-    Group,
-    header::{ACCEPT, ACCEPT_LANGUAGE, HeaderMap, HeaderName, HeaderValue, USER_AGENT},
+    header::{HeaderMap, HeaderName, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, USER_AGENT},
     http2::{
         Http2Options, Priorities, Priority, PseudoId, PseudoOrder, SettingId, SettingsOrder,
         StreamDependency, StreamId,
     },
     tls::{
-        AlpnProtocol, AlpsProtocol, ExtensionType, KeyShare, TlsOptions, TlsVersion,
-        compress::CertificateCompressor,
+        compress::CertificateCompressor, AlpnProtocol, AlpsProtocol, ExtensionType, KeyShare,
+        TlsOptions, TlsVersion,
     },
+    Group,
 };
 
 use super::{
-    Emulation, Platform,
     compress::{BrotliCompressor, ZlibCompressor, ZstdCompressor},
+    Emulation, Platform,
 };
 
 fn build_standard_emulation(

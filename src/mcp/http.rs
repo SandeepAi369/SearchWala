@@ -463,7 +463,7 @@ mod tests {
     #[tokio::test]
     async fn streamable_http_full_lifecycle_sessions_sse_and_security_guards() {
         let url = spawn_test_mcp_http().await;
-        let client = reqwest::Client::new();
+        let client = wreq::Client::new();
 
         // 1. GET /mcp -> 405 Method Not Allowed with Allow: POST, DELETE
         let get_resp = client.get(&url).send().await.unwrap();

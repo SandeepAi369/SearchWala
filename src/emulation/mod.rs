@@ -1,12 +1,40 @@
+//! Browser TLS, HTTP/2, and header emulation profiles for `wreq`.
+//!
+//! Adapted from `0x676e67/wreq-util` (Apache-2.0) and maintained directly inside
+//! SearchWala so browser profiles stay in sync with `wreq` without a separate
+//! split utility crate.
+
 #[macro_use]
 mod macros;
 pub mod compress;
 pub mod profile;
 
-use profile::{chrome::*, firefox::*, okhttp::*, opera::*, safari::*};
-#[cfg(feature = "emulation-serde")]
-use serde::{Deserialize, Serialize};
+use std::{
+    cell::Cell,
+    collections::hash_map::RandomState,
+    hash::{BuildHasher, Hasher},
+};
+
+use profile::{chrome::*, firefox::*, opera::*, safari::*};
 use typed_builder::TypedBuilder;
+
+fn fast_random() -> u64 {
+    thread_local! {
+        static KEY: RandomState = RandomState::new();
+        static COUNTER: Cell<u64> = const { Cell::new(0) };
+    }
+
+    KEY.with(|key| {
+        COUNTER.with(|ctr| {
+            let n = ctr.get().wrapping_add(1);
+            ctr.set(n);
+
+            let mut h = key.build_hasher();
+            h.write_u64(n);
+            h.finish()
+        })
+    })
+}
 
 define_enum!(
     /// Selects which client profile the request should look like.
@@ -60,6 +88,8 @@ define_enum!(
     Chrome147 => ("chrome_147", v147::emulation),
     Chrome148 => ("chrome_148", v148::emulation),
     Chrome149 => ("chrome_149", v149::emulation),
+    Chrome150 => ("chrome_150", v150::emulation),
+    Chrome151 => ("chrome_151", v151::emulation),
 
     // Edge versions
     Edge101 => ("edge_101", edge101::emulation),
@@ -121,6 +151,7 @@ define_enum!(
     Firefox149 => ("firefox_149", ff149::emulation),
     Firefox150 => ("firefox_150", ff150::emulation),
     Firefox151 => ("firefox_151", ff151::emulation),
+    Firefox152 => ("firefox_152", ff152::emulation),
 
     // Safari versions
     SafariIos17_2 => ("safari_ios_17.2", safari_ios_17_2::emulation),
@@ -151,17 +182,7 @@ define_enum!(
     SafariIPad26 => ("safari_ipad_26", safari_ipad_26::emulation),
     SafariIpad26_2 => ("safari_ipad_26.2", safari_ipad_26_2::emulation),
     SafariIos26 => ("safari_ios_26", safari_ios_26::emulation),
-    SafariIos26_2 => ("safari_ios_26.2", safari_ios_26_2::emulation),
-
-    // OkHttp versions
-    OkHttp3_9 => ("okhttp_3.9", okhttp3_9::emulation),
-    OkHttp3_11 => ("okhttp_3.11", okhttp3_11::emulation),
-    OkHttp3_13 => ("okhttp_3.13", okhttp3_13::emulation),
-    OkHttp3_14 => ("okhttp_3.14", okhttp3_14::emulation),
-    OkHttp4_9 => ("okhttp_4.9", okhttp4_9::emulation),
-    OkHttp4_10 => ("okhttp_4.10", okhttp4_10::emulation),
-    OkHttp4_12 => ("okhttp_4.12", okhttp4_12::emulation),
-    OkHttp5 => ("okhttp_5", okhttp5::emulation)
+    SafariIos26_2 => ("safari_ios_26.2", safari_ios_26_2::emulation)
 
 );
 
@@ -231,17 +252,8 @@ pub struct Emulation {
 
 impl Emulation {
     /// Returns a random variant of the `Profile` enum.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use wreq_util::Emulation;
-    ///
-    /// let random_emulation = Emulation::random();
-    /// println!("{:?}", random_emulation);
-    /// ```
     pub fn random() -> Emulation {
-        let rand = crate::rand::fast_random();
+        let rand = fast_random();
         Emulation::builder()
             .profile(Profile::VARIANTS[(rand as usize) % Profile::VARIANTS.len()])
             .platform(Platform::VARIANTS[((rand >> 32) as usize) % Platform::VARIANTS.len()])
@@ -255,25 +267,7 @@ impl Emulation {
     /// with platforms it ships on.
     ///
     /// Browser family and version weights are derived from StatCounter Global
-    /// Stats data retrieved in June 2026:
-    ///
-    /// Browser market share:
-    /// <https://gs.statcounter.com/browser-market-share#monthly-202506-202606>
-    ///
-    /// Browser version market share:
-    /// <https://gs.statcounter.com/browser-version-market-share#monthly-202506-202606>
-    ///
-    /// StatCounter requests attribution for use of its data. See:
-    /// <https://creativecommons.org/licenses/by-sa/3.0/>
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use wreq_util::Emulation;
-    ///
-    /// let random_emulation = Emulation::weighted_random();
-    /// println!("{:?}", random_emulation);
-    /// ```
+    /// Stats data (Creative Commons Attribution-ShareAlike 3.0).
     pub fn weighted_random() -> Emulation {
         use Platform::*;
         use Profile::*;
@@ -284,23 +278,12 @@ impl Emulation {
             profiles: &'static [Profile],
         }
 
-        // Weights based on StatCounter June 2026 data.
-        //
-        // Each weight is the family's share percentage multiplied by 100 and
-        // rounded to an integer (e.g. Chrome 71.41% -> 7141, Edge 5.02% -> 502,
-        // Firefox 2.35% -> 235, Opera 1.73% -> 173). Only relative magnitudes
-        // matter, so the common x100 scale is arbitrary but keeps two decimals
-        // of precision without floats.
-        //
-        // Safari's 14.77% is split by platform using the browser-version data:
-        // iPhone 11.96% + iPad 0.44% = 12.40% mobile (-> 1240), leaving the
-        // remaining 2.37% for desktop/macOS (-> 237).
         const CLASSES: &[Class] = &[
             Class {
                 weight: 7141,
                 platforms: &[Windows, MacOS, Linux, Android],
                 profiles: &[
-                    Chrome149, Chrome148, Chrome147, Chrome146, Chrome145, Chrome144, Chrome143,
+                    Chrome151, Chrome150, Chrome149, Chrome148, Chrome147, Chrome146, Chrome145,
                 ],
             },
             Class {
@@ -331,7 +314,7 @@ impl Emulation {
                 weight: 235,
                 platforms: &[Windows, MacOS, Linux],
                 profiles: &[
-                    Firefox151, Firefox150, Firefox149, Firefox148, Firefox147, Firefox146,
+                    Firefox152, Firefox151, Firefox150, Firefox149, Firefox148, Firefox147,
                 ],
             },
             Class {
@@ -341,7 +324,7 @@ impl Emulation {
             },
         ];
 
-        let (r1, r2) = (crate::rand::fast_random(), crate::rand::fast_random());
+        let (r1, r2) = (fast_random(), fast_random());
         let total: u32 = CLASSES.iter().map(|c| c.weight).sum();
         let mut t = (r1 % total as u64) as u32;
         let class = CLASSES
@@ -364,5 +347,47 @@ impl wreq::IntoEmulation for Emulation {
     #[inline]
     fn into_emulation(self) -> wreq::Emulation {
         self.profile.match_emulation(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weighted_random_and_modern_profiles_build_valid_wreq_clients() {
+        let modern_profiles = [
+            (Profile::Chrome151, Platform::Windows),
+            (Profile::Chrome150, Platform::MacOS),
+            (Profile::Chrome149, Platform::Linux),
+            (Profile::Edge148, Platform::Windows),
+            (Profile::Firefox152, Platform::Linux),
+            (Profile::Firefox151, Platform::Windows),
+            (Profile::Safari26_4, Platform::MacOS),
+            (Profile::SafariIos26_2, Platform::IOS),
+            (Profile::Opera131, Platform::Windows),
+        ];
+
+        for (profile, platform) in modern_profiles {
+            let emu = Emulation::builder()
+                .profile(profile)
+                .platform(platform)
+                .build();
+            wreq::Client::builder()
+                .emulation(emu)
+                .build()
+                .unwrap_or_else(|e| {
+                    panic!("failed to build client for {profile:?}/{platform:?}: {e}")
+                });
+        }
+
+        // Exercise weighted_random() across many draws
+        for _ in 0..25 {
+            let emu = Emulation::weighted_random();
+            wreq::Client::builder()
+                .emulation(emu)
+                .build()
+                .expect("weighted_random profile must build a valid wreq client");
+        }
     }
 }
