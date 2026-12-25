@@ -15,6 +15,7 @@ setting. The [README](../README.md) is the short version.
 - [Quick start](#quick-start)
 - [Conversations and memory](#conversations-and-memory)
 - [API](#api)
+- [SearXNG replacement: Open WebUI, LibreChat](#searxng-replacement-open-webui-librechat)
 - [Configuration](#configuration)
 - [Security](#security)
 - [Testing](#testing)
@@ -348,6 +349,11 @@ or `/search/stream` gets a plain search and nothing is written to disk. Add
 `"save": true` to keep it as a conversation (and `"conversation_id"` plus
 `"memory_turns"` to continue one with memory).
 
+**Listen.** Every answer, including earlier ones in a chat, can be read aloud
+by a neural voice; Hindi answers get a Hindi voice. The voice comes from
+[edge-tts](https://pypi.org/project/edge-tts/) (`pip install edge-tts`). If it
+isn't available, the browser's built-in voice takes over.
+
 Old `history.json` / `history.jsonl` files are imported into the database on
 first start and then removed.
 
@@ -357,7 +363,7 @@ first start and then removed.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /search?q=<query>&format=json` | Stateless SearXNG-compatible JSON search for **Open WebUI**, **LibreChat**, **Dify**, and **Perplexica** (no LLM call, no chat DB writes). Accepts optional `categories` (`general`, `news`, `science`, `it`, `videos`, `social media`), `pageno`, `language`, `time_range`, and `safesearch`. Without `format=json`, `GET /search` continues serving the Web UI. Ready-to-run Compose stack: `docker compose -f docker-compose.open-webui.yml up --build` (`SEARXNG_QUERY_URL=http://searchwala:7860/search?q=<query>&format=json`). |
+| `GET /search?q=<query>&format=json` | Stateless SearXNG-compatible JSON search for **Open WebUI**, **LibreChat**, **Dify**, and **Perplexica** (no LLM call, no chat DB writes). Accepts optional `categories` (`general`, `news`, `science`, `it`, `videos`, `social media`), `pageno`, `language`, `time_range`, and `safesearch`. Without `format=json`, `GET /search` continues serving the Web UI. See [setup](#searxng-replacement-open-webui-librechat). |
 | `POST /search` | Search, extract, and synthesize when `llm` is given. Nothing is saved unless the body has `"save": true` (the web UI sends it; scripts don't). Body: `query`, `focus_mode` (`fast` / `auto` / `deep` / `study` / `academic` / `reddit` / `youtube`), optional `domain`, `max_results` (clamped to the mode's range), `llm` `{provider, api_key, model, base_url?, timeout_ms?}` |
 | `POST /search/stream` | The same pipeline as Server-Sent Events: `plan`, `engines`, `sources`, `extracted`, `highlight`, `synthesizing`, then `result` (the full response) and `done` |
 | `POST /mcp` · `DELETE /mcp` | Model Context Protocol (Streamable HTTP) exposing `search_web`, `search_passages`, `extract_url`, `search_status`, and `searchwala://` resources (disable via `--no-mcp`, or run headless via `searchwala mcp --http`). See [MCP.md](MCP.md) |
@@ -373,6 +379,28 @@ A response includes `search_results` (consensus-ranked hits with
 `found_by_families`), `results` (ranked passages), `highlight`, `llm_answer`
 with `citation_map` and `citation_checks`, and `mode`, `tier`, `sub_queries`,
 `sources_extracted` and timing.
+
+---
+
+## SearXNG replacement: Open WebUI, LibreChat
+
+SearchWala exposes a stateless, SearXNG-compatible JSON endpoint at
+`GET /search?q=<query>&format=json`. It needs no `settings.yml`, secret key or
+API key. Point **Open WebUI**, **LibreChat**, **Dify** or **Perplexica** at it:
+
+```text
+SEARXNG_QUERY_URL=http://127.0.0.1:8000/search?q=<query>&format=json
+```
+
+Or start **Open WebUI and SearchWala** together with the bundled
+[docker-compose.open-webui.yml](../docker-compose.open-webui.yml):
+
+```bash
+docker compose -f docker-compose.open-webui.yml up --build
+```
+
+Open WebUI is then at `http://localhost:3000`, with SearchWala already set as
+its web search backend (`http://searchwala:7860/search?q=<query>&format=json`).
 
 ---
 
@@ -438,8 +466,9 @@ reverse proxy with authentication.
 ## Testing
 
 ```bash
-cargo test --release                            # 307 unit tests
-cargo run --release --bin intent_probe          # intent accuracy: 50/50
+cargo test --release
+cargo run --release --bin intent_probe      # intent accuracy: 50/50
+cargo run --release --bin highlight_probe   # quick answers on 45 saved real queries
 cargo run --release --bin eval -- --limit 20 --focus fast   # retrieval quality (live engines)
 ```
 

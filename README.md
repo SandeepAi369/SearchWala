@@ -18,7 +18,7 @@ any LLM or none.
 [![Glama MCP Server](https://glama.ai/mcp/servers/SandeepAi369/SearchWala/badges/score.svg)](https://glama.ai/mcp/servers/SandeepAi369/SearchWala)
 [![Release](https://img.shields.io/github/v/release/SandeepAi369/SearchWala?label=release&color=blue)](https://github.com/SandeepAi369/SearchWala/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-100%25-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-360_passing-brightgreen)](#development)
+[![Tests](https://img.shields.io/badge/tests-360_passing-brightgreen)](docs/REFERENCE.md#testing)
 [![License](https://img.shields.io/badge/license-Apache%202.0-purple)](./LICENSE)
 [![Author](https://img.shields.io/badge/author-SandeepCH-0A7CFF?logo=github)](https://github.com/SandeepAi369)
 [![Stars](https://img.shields.io/github/stars/SandeepAi369/SearchWala?style=social)](https://github.com/SandeepAi369/SearchWala/stargazers)
@@ -33,20 +33,16 @@ any LLM or none.
 
 - **Consensus, not one index.** Pages rank by how many *independent* search
   indexes agree on them. Seven Bing-derived engines count as one vote.
-- **It reads the pages.** Full articles, Markdown tables, LaTeX math, and publish dates are extracted cleanly (`dom_smoothie` + `rs-trafilatura`, plus a deep reader for Next.js, Sandpack, and hydration payloads), while off-topic or stale URLs are filtered out before fetching.
-- **Answers you can check.** Semantic query planning, automatic official-domain ranking (zero hardcoded site lists), and smart deduplication pack more verified facts into fewer tokens. Every `[n]` links directly to the exact source text the model saw.
+- **Answers you can check.** It reads the full pages, and every `[n]` links to
+  the exact source text the model saw.
 - **Works without an LLM.** You still get ranked sources and a quick answer
   quoted word for word from them.
-- **Your chats, saved on your machine.** Every conversation is kept locally
-  and reopens exactly as it was. Follow-ups can remember the last 10 answers
-  (or any number, or none). Search engines never see your history.
-- **Listen to any answer.** A natural neural voice reads answers aloud, in
-  Hindi or English.
-- **Built-in MCP server (zero dependencies).** Plug SearchWala into Claude, Cursor, VS Code, Antigravity, Gemini CLI, or Codex with one command (`searchwala mcp`) or Streamable HTTP (`/mcp`)—giving any AI agent multi-engine consensus search, domain-level drill-down, and on-demand webpage extraction with zero API keys.
-- **Private by default.** One binary on `127.0.0.1`. No account, no telemetry,
-  and search needs no API key. Your LLM key stays in your browser.
+- **Built for AI agents.** The same binary is an MCP server for Claude, Cursor,
+  VS Code, Gemini CLI, Codex and more.
+- **Private by default.** It runs on your machine with no account, telemetry or
+  search API key. Chats are saved locally and your LLM key stays in your browser.
 
-## See it in action screenshot
+## Screenshots
 
 <table>
   <tr>
@@ -79,55 +75,9 @@ flowchart LR
 Results stream to the browser as they arrive. Sources and the quick answer
 show up before the AI answer is finished.
 
-## Chats, memory and voice
-
-**Everything stays on your machine.** Chats live in one local SQLite file,
-`~/.searchwala/searchwala.db`. Nothing is uploaded, and no account is
-needed.
-
-- **A sidebar like your favourite AI chat app.** It has New chat, search, and
-  chats grouped by date. Reopening a chat shows every question, answer, source
-  and citation as it was, without searching again.
-- **Nothing gets lost.** The question is saved the moment you ask it. If you
-  close the tab mid-search, the server finishes and saves the answer, and a
-  refresh brings you back to the same chat.
-- **You decide what the AI remembers** (Settings → Conversations):
-  - **Memory 10 (default):** follow-ups like *"when was he born?"* understand
-    the earlier answers in that chat.
-  - **Any number:** raise it to suit your model's context window.
-  - **Off:** each question is answered on its own; chats are still saved for
-    you to read.
-- **Memory can't leak or mislead.** Search engines get a rewritten standalone
-  query, never your history, and the AI must cite this turn's sources rather
-  than its own earlier answers.
-- **Delete anytime:** one chat, or all of them. Deleted chats are overwritten
-  on disk. Only the SearchWala page can read your chats; other websites
-  can't.
-- **Scripts stay stateless.** API calls are not saved unless the request sets
-  `"save": true`.
-
-**🔊 Listen.** Press **Listen** on any answer, including earlier ones in a
-chat, and a neural voice reads it aloud. Hindi answers get a Hindi voice. If
-the online voice is unavailable, your browser's built-in voice takes over, so
-Listen never fails silently. The neural voice uses
-[edge-tts](https://pypi.org/project/edge-tts/): `pip install edge-tts`.
-
-## The five modes
-
-| Mode | Best for | Engines | Pages read | Search time* |
-|---|---|---|---|---|
-| ⚡ **Fast** | quick facts; stops once 3 independent indexes agree | 5 | ~10 | 2–4 s |
-| 🤖 **Auto** | everyday questions; sizes itself to the question | 5–17 | 8–55 | 2–6 s |
-| 🔬 **Deep Research** | reports; sub-queries plus a map-reduce write-up | 17–18 | ~150 | 15–25 s |
-| 📘 **Study** | learning; educational sources, study notes and a self-test | 6 | ~35 | ~6 s |
-| 🎓 **Academic** | literature reviews from OpenAlex and arXiv | 6 | ~40 | 4–6 s |
-
-\* Search and reading only, on a home connection; the LLM's time comes on top.
-Reddit and YouTube modes and five domains (`tech`, `science`, `finance`,
-`health`, `news`) combine with any mode.
-
-Measured on 20 hand-labelled queries against live engines, Deep reaches
-**nDCG@10 0.524** and **MRR 0.744**.
+Five modes set how much work a search does, from **Fast** (2–4 s) to **Deep
+Research** (~150 pages, 15–25 s). See the [reference](docs/REFERENCE.md#the-five-modes)
+for each mode, its benchmarks, and how [chats and memory](docs/REFERENCE.md#conversations-and-memory) work.
 
 ## Quick start
 
@@ -184,6 +134,20 @@ curl -X POST localhost:8000/search -H 'Content-Type: application/json' \
   -d '{"query":"how does mRNA vaccine technology work","focus_mode":"study"}'
 ```
 
+## Sponsors
+
+<div align="center">
+  <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer">
+    <img src="assets/sponsors/byteful-banner-wide.png" alt="Byteful — Official Proxy Sponsor of SearchWala" width="840" />
+  </a>
+  <p>
+    Official Proxy Partner: <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer"><strong>Byteful</strong></a> — Use code <code>SEARCHWALA10</code> for 10% off residential proxies.
+  </p>
+  <p>
+    <sub>If you find this project useful, a ⭐ helps other people find it. You can also support my open-source work and systems research individually via <a href="https://github.com/sponsors/SandeepAi369">GitHub Sponsors</a>.</sub>
+  </p>
+</div>
+
 ## Built-in MCP Server (Zero Dependencies)
 
 SearchWala ships a native, zero-dependency **Model Context Protocol (MCP)** server in the same single Rust binary—**no search API key, no LLM API key, and no extra runtime required.**
@@ -212,104 +176,34 @@ gemini mcp add searchwala searchwala mcp
 gemini extensions install https://github.com/SandeepAi369/SearchWala
 ```
 
-All 1-click links and commands above use local `stdio` (`searchwala mcp`). For a shared/persistent server, connect any MCP client over **Streamable HTTP** at `http://127.0.0.1:8000/mcp` (mounted automatically on `searchwala` / `searchwala serve`, or headless via `searchwala mcp --http`).
-
-Or paste into any MCP client config (Claude Desktop, Windsurf, Antigravity, Cline):
+For any other client (Claude Desktop, Windsurf, Antigravity, Cline), paste this into its MCP config:
 
 ```json
-{
-  "mcpServers": {
-    "searchwala": {
-      "command": "searchwala",
-      "args": ["mcp"]
-    }
-  }
-}
+{ "mcpServers": { "searchwala": { "command": "searchwala", "args": ["mcp"] } } }
 ```
 
-- **On-Demand Webpage Scraping & Focused Extraction (`extract_url`):** Any connected AI agent can directly scrape and extract clean readable text, Markdown, and metadata from any specific public webpage (SSRF-guarded, 6-hour cache)—or pass an optional `query` to return only the top BM25+/MMR-ranked passages relevant to that question, keeping context lean.
-- **Full Multi-Source & Domain Control (`include_domains`, `exclude_domains`, `strict_domains`, `discovered_domains`):** `search_web` and `search_passages` gather consensus across 17+ independent engines and return a clean list of all discovered domains (`discovered_domains`). Agents can answer directly from SearchWala's consensus, drop noisy sites before scraping (`exclude_domains`), prioritize preferred domains while keeping organic answers intact (`strict_domains: false`, default), or drill strictly into chosen domains (`strict_domains: true`).
-
-Also exposes `search_status` and three read-only `searchwala://` resources (`modes`, `engines`, `cache`). See **[docs/MCP.md](docs/MCP.md)** for full schemas, SSE progress streaming, and configs for every client.
-
-For high-volume or cloud deployments, optional proxy pooling (`PROXY_POOL` / `PROXY_POOL_FILE`) is documented in **[docs/REFERENCE.md](docs/REFERENCE.md#optional-proxies-and-high-volume-scaling)**.
-
-## Drop-In SearXNG Replacement (Open WebUI / LibreChat)
-
-SearchWala exposes a stateless, zero-config SearXNG-compatible JSON endpoint at `GET /search?q=<query>&format=json`—no `settings.yml`, no secret key, and no API keys required. Point **Open WebUI**, **LibreChat**, **Dify**, or **Perplexica** directly at it:
-
-```text
-SEARXNG_QUERY_URL=http://127.0.0.1:8000/search?q=<query>&format=json
-```
-
-Or launch **Open WebUI + SearchWala** together in one command with the bundled Compose file ([docker-compose.open-webui.yml](docker-compose.open-webui.yml)):
-
-```bash
-docker compose -f docker-compose.open-webui.yml up --build
-```
-
-Open WebUI is then available at `http://localhost:3000` with SearchWala pre-wired as its web search backend (`http://searchwala:7860/search?q=<query>&format=json`).
+Agents get four read-only tools: `search_web`, `search_passages`, `extract_url` and `search_status`. The **[MCP guide](docs/MCP.md)** covers tool parameters, domain filters, Streamable HTTP and per-client setup.
 
 ## Security
 
-SearchWala relays your LLM key and fetches URLs from search results, so both
-directions are guarded:
+By default SearchWala listens only on `127.0.0.1`. It blocks page fetches to private and
+cloud-metadata addresses (SSRF), and never logs your LLM key. If you expose it
+beyond your machine, put it behind a reverse proxy with authentication.
 
-- **Localhost only** by default (`127.0.0.1`).
-- **No SSRF.** Page fetches can't reach private, loopback, link-local or
-  cloud-metadata addresses. DNS rebinding is blocked and every redirect hop
-  is re-checked.
-- **Keys stay yours.** They're stored only in your browser, never logged, and
-  redacted from provider errors. They're never re-routed to another provider.
-- **Your chats stay on your machine.** Every conversation is saved to a local
-  SQLite file and can be deleted one by one or all at once. Only the
-  SearchWala page itself can read them, not other websites.
-
-The repository is guarded the same way: CodeQL, a daily RustSec audit,
-Dependabot, OpenSSF Scorecard, SHA-pinned Actions and a protected `main`
-branch. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+See the [security details](docs/REFERENCE.md#security), or
+[report a vulnerability](SECURITY.md).
 
 ## Documentation
 
-- **[MCP Server Guide](docs/MCP.md):** connect AI agents via `searchwala mcp` (stdio) or `/mcp` (Streamable HTTP), tool schemas, domain filtering, and client configs
+- **[Full reference](docs/REFERENCE.md):** modes, engines, ranking, API endpoints and every setting
+- **[MCP server guide](docs/MCP.md):** tools, transports and client configs
+- **[Open WebUI and LibreChat](docs/REFERENCE.md#searxng-replacement-open-webui-librechat):** use SearchWala as a drop-in SearXNG replacement
+- **[Proxies and high-volume use](docs/REFERENCE.md#optional-proxies-and-high-volume-scaling):** optional, for cloud servers
+- **[Testing](docs/REFERENCE.md#testing):** run the tests and the retrieval benchmarks
+- **[Engineering log](docs/ENGINEERING_LOG.md):** the v7 → v8.3 rebuild in Rust, bug by bug ([web version](https://sandeepai369.github.io/SearchWala/engineering-log/))
 - **MCP Registry:** `mcp-name: io.github.SandeepAi369/searchwala`
-- **Glama Directory:** [glama.ai/mcp/servers/SandeepAi369/SearchWala](https://glama.ai/mcp/servers/SandeepAi369/SearchWala)
-- **[Full reference](docs/REFERENCE.md):** all 19 engines, the stealth TLS
-  layer, extraction benchmarks, ranking, every API endpoint and every setting
-- **[Engineering log](docs/ENGINEERING_LOG.md):** the v7 → v8.3
-  rebuild in Rust, bug by bug ([web version](https://sandeepai369.github.io/SearchWala/engineering-log/))
-
-## Development
-
-```bash
-cargo test --release                          # 360 tests
-cargo run --release --bin intent_probe        # intent accuracy: 50/50
-cargo run --release --bin eval -- --limit 20 --focus fast   # retrieval quality
-cargo run --release --bin highlight_probe     # quick answers on 45 saved real queries
-```
-
-Parser tests run against real search-results HTML in `tests/fixtures/`, so a
-selector that stops matching fails CI instead of silently returning nothing.
-CI builds with `-D warnings`.
+- **Glama directory:** [glama.ai/mcp/servers/SandeepAi369/SearchWala](https://glama.ai/mcp/servers/SandeepAi369/SearchWala)
 
 ## License
 
 Apache-2.0 © 2026 [SandeepCH](https://github.com/SandeepAi369). See [LICENSE](./LICENSE).
-
-<div align="center"><sub>If SearchWala is useful to you, a ⭐ helps other people find it.</sub></div>
-
----
-
-## Sponsors
-
-<div align="center">
-  <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer">
-    <img src="assets/sponsors/byteful-banner-wide.png" alt="Byteful — Official Proxy Sponsor of SearchWala" width="840" />
-  </a>
-  <p>
-    Official Proxy Partner: <a href="https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=searchwala_github_sponsorship" target="_blank" rel="noopener noreferrer"><strong>Byteful</strong></a> — Use code <code>SEARCHWALA10</code> for 10% off residential proxies.
-  </p>
-  <p>
-    <sub>If you find this project useful, you can also support my open-source work and systems research individually via <a href="https://github.com/sponsors/SandeepAi369">GitHub Sponsors</a>.</sub>
-  </p>
-</div>
