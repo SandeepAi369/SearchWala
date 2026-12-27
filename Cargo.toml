@@ -41,6 +41,11 @@ name = "highlight_probe"
 path = "src/bin/highlight_probe.rs"
 required-features = ["dev-bins"]
 
+[[bin]]
+name = "voice_probe"
+path = "src/bin/voice_probe.rs"
+required-features = ["dev-bins"]
+
 [dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }

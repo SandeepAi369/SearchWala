@@ -34,6 +34,7 @@ pub mod synthesis;
 pub mod testalloc;
 pub mod url_utils;
 pub mod util;
+pub mod voice;
 
 /// Test-only counting allocator, so leak regressions can assert on live
 /// allocated bytes instead of process RSS (which is polluted by the parallel

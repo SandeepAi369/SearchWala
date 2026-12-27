@@ -1,0 +1,117 @@
+// ============================================================================
+// SearchWala — Voice typing: the local speech engine
+//
+// Pure Rust, CPU only. `Engine` is the loaded model and can be shared;
+// `Recording` is one microphone session.
+// ============================================================================
+
+use std::path::Path;
+use std::sync::Arc;
+
+use super::backend::{VoiceError, SAMPLE_RATE};
+use super::decoder::{Decoder, DecoderState};
+use super::encoder::{Encoder, EncoderState};
+use super::gguf::Gguf;
+use super::mel::{MelStream, MelTables, BANDS};
+use super::pool::Pool;
+
+/// 320 ms steps: a good balance of delay and accuracy. NVIDIA reports 7.41%
+/// Hindi word errors here, 8.13% at 80 ms and 6.81% at 1120 ms.
+pub const DEFAULT_LOOKAHEAD: usize = 3;
+
+/// More threads than this gain little; memory bandwidth is the limit.
+const MAX_THREADS: usize = 4;
+
+pub fn default_threads() -> usize {
+    let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
+    (logical / 2).clamp(1, MAX_THREADS)
+}
+
+pub struct Engine {
+    mel: MelTables,
+    encoder: Encoder,
+    decoder: Decoder,
+    lookahead: usize,
+}
+
+impl Engine {
+    pub fn load(path: &Path, lookahead: usize) -> Result<Arc<Self>, VoiceError> {
+        let file = std::fs::File::open(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => VoiceError::ModelMissing,
+            _ => VoiceError::ModelInvalid(e.to_string()),
+        })?;
+        let g = Gguf::open(file)?;
+        let encoder = Encoder::load(&g, lookahead, &mut Pool::new(default_threads()))?;
+        Ok(Arc::new(Self {
+            mel: MelTables::default(),
+            decoder: Decoder::load(&g, encoder.width())?,
+            encoder,
+            lookahead,
+        }))
+    }
+
+    /// Start a recording. `language` is a tag such as `hi-IN`, or `auto`.
+    pub fn record(
+        self: &Arc<Self>,
+        language: &str,
+        threads: usize,
+    ) -> Result<Recording, VoiceError> {
+        let mut pool = Pool::new(threads);
+        Ok(Recording {
+            engine: self.clone(),
+            decoder: self.decoder.start(&mut pool, language)?,
+            encoder: self.encoder.start(),
+            mel: MelStream::default(),
+            pending: Vec::new(),
+            pool,
+        })
+    }
+}
+
+pub struct Recording {
+    engine: Arc<Engine>,
+    pool: Pool,
+    mel: MelStream,
+    /// Mel frames waiting for a full step.
+    pending: Vec<f32>,
+    encoder: EncoderState,
+    decoder: DecoderState,
+}
+
+impl Recording {
+    /// Feed 16 kHz mono samples, any amount. Returns how many steps ran;
+    /// the text can only have changed if that is not zero.
+    pub fn push(&mut self, samples: &[f32]) -> usize {
+        let e = self.engine.clone();
+        self.mel.push(&e.mel, samples, &mut self.pending);
+        let mut steps = 0;
+        loop {
+            let need = e.encoder.mel_frames_needed(&self.encoder) * BANDS;
+            if self.pending.len() < need {
+                return steps;
+            }
+            let x = e
+                .encoder
+                .step(&mut self.pool, &mut self.encoder, &self.pending[..need]);
+            self.pending.drain(..need);
+            e.decoder.push(&mut self.pool, &mut self.decoder, &x);
+            steps += 1;
+        }
+    }
+
+    /// The user stopped: push enough silence for the last words to come out.
+    pub fn finish(&mut self) -> &str {
+        let frames = 2 * (self.engine.lookahead + 1);
+        self.push(&vec![0.0; frames * SAMPLE_RATE * 80 / 1000]);
+        self.text()
+    }
+
+    /// Everything recognized so far. Only ever grows.
+    pub fn text(&self) -> &str {
+        self.decoder.text()
+    }
+
+    pub fn detected_language(&self) -> Option<&str> {
+        self.decoder.detected_language()
+    }
+}
