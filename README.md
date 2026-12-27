@@ -18,7 +18,7 @@ any LLM or none.
 [![Glama MCP Server](https://glama.ai/mcp/servers/SandeepAi369/SearchWala/badges/score.svg)](https://glama.ai/mcp/servers/SandeepAi369/SearchWala)
 [![Release](https://img.shields.io/github/v/release/SandeepAi369/SearchWala?label=release&color=blue)](https://github.com/SandeepAi369/SearchWala/releases/latest)
 [![Rust](https://img.shields.io/badge/rust-100%25-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/tests-360_passing-brightgreen)](docs/REFERENCE.md#testing)
+[![Tests](https://img.shields.io/badge/tests-410_passing-brightgreen)](docs/REFERENCE.md#testing)
 [![License](https://img.shields.io/badge/license-Apache%202.0-purple)](./LICENSE)
 [![Author](https://img.shields.io/badge/author-SandeepCH-0A7CFF?logo=github)](https://github.com/SandeepAi369)
 [![Stars](https://img.shields.io/github/stars/SandeepAi369/SearchWala?style=social)](https://github.com/SandeepAi369/SearchWala/stargazers)
@@ -41,6 +41,13 @@ any LLM or none.
   VS Code, Gemini CLI, Codex and more.
 - **Private by default.** It runs on your machine with no account, telemetry or
   search API key. Chats are saved locally and your LLM key stays in your browser.
+- **Voice typing and Improve query.** Dictate into the search box using your
+  browser (default; asks before sending audio online), an opt-in private local
+  pure-Rust engine (Nemotron 3.5 ASR 0.6B, 560 MB download, ~500 MB RAM while
+  active), or your own `/audio/transcriptions` service (OpenAI, Groq, or
+  self-hosted). **Improve query** rewrites rough questions with your configured
+  AI model while preserving your language, script, and numbers. See the
+  [voice typing reference](docs/REFERENCE.md#voice-typing-and-improve-query).
 
 ## Screenshots
 

@@ -14,6 +14,7 @@ setting. The [README](../README.md) is the short version.
 - [Bring your own model](#bring-your-own-model)
 - [Quick start](#quick-start)
 - [Conversations and memory](#conversations-and-memory)
+- [Voice typing and Improve query](#voice-typing-and-improve-query)
 - [API](#api)
 - [SearXNG replacement: Open WebUI, LibreChat](#searxng-replacement-open-webui-librechat)
 - [Configuration](#configuration)
@@ -359,6 +360,47 @@ first start and then removed.
 
 ---
 
+## Voice typing and Improve query
+
+Click the microphone button beside Send (or press `Ctrl+Shift+Space`) to dictate
+into the query box. Dictated text waits for **Enter** by default; auto-search on
+stop is optional in Voice Settings. **Esc** cancels and restores the previous
+text.
+
+Three interchangeable backends sit behind the same button, with **no automatic
+fallback** between them (audio never moves to a less private backend on its own):
+
+| Backend | Default | Where audio goes | Download |
+|---|---|---|---|
+| **Browser** | Yes | On-device where supported, otherwise the browser vendor (asks once before sending audio online) | None, or an optional browser language pack |
+| **Local** | Opt-in | Never leaves this machine (pure-Rust CPU engine running Nemotron 3.5 ASR Streaming 0.6B, OpenMDW-1.1) | 560 MB (`Q5_K_M`, pinned revision and SHA-256) |
+| **Custom service** | Opt-in | Any OpenAI-compatible `/audio/transcriptions` endpoint you enter (OpenAI, Groq, or self-hosted) | None |
+
+- **Languages and Auto mode.** `Auto` (default) detects Hindi (Devanagari) and
+  English (Latin) as you speak. Choose any supported locale explicitly, or add
+  a custom BCP 47 language code from the language picker.
+- **Added models.** In Voice Settings, paste a Hugging Face `.gguf` link for a
+  Nemotron 3.5 speech model or drop a `.gguf` file into
+  `~/.searchwala/models/`. Added files are checked before downloading (header
+  inspection, size cap, and SHA-256 verification).
+- **Memory and idle unload.** The Local engine runs `Q5_K` and `Q4_K` weights
+  natively (~500 MB peak RSS on Linux x86-64, ~0.2 s warm load) and unloads
+  after 5 minutes of inactivity. Search-only users pay zero memory cost.
+  Nothing is downloaded until you click **Download**.
+- **Microphone context.** Browsers allow microphone access only on `localhost`
+  or HTTPS.
+
+**Improve query** (wand button below the box) sends the current text to your
+configured main AI model via `POST /api/improve` and places the improved
+question in the box for review — it never searches automatically. Short queries
+(1–6 words) are completed into a clear question, medium queries (7–25 words) are
+sharpened, and long dictations (26+ words) are tightened. Replies that change
+the language/script, drop a number, or stray outside the length bounds are
+retried once with the reason and otherwise rejected so your text is kept.
+Press **Undo**, **Esc**, or **Ctrl+Z** to restore the original text.
+
+---
+
 ## API
 
 | Endpoint | Purpose |
@@ -374,6 +416,11 @@ first start and then removed.
 | `GET /api/chats` · `GET/PATCH/DELETE /api/chats/{id}` · `DELETE /api/chats` | saved conversations: list (`?q=` searches), one with every turn, rename, delete, delete all |
 | `GET/PUT /api/chats/settings` · `POST /api/chats/turns/{id}/stop` | pause or resume saving; stop a running turn |
 | `GET /api/tts?text=…` | neural voice readback (needs `edge-tts`) |
+| `GET /api/voice` | WebSocket for one live Local or Custom dictation session (own page only; requires `Origin`) |
+| `GET /api/voice/status` | local model state, supported languages, added models, and models folder path |
+| `POST /api/voice/model` · `POST /api/voice/model/cancel` · `DELETE /api/voice/model` | download (resumable, SHA-256 verified), pause, or delete the standard local speech model |
+| `POST /api/voice/files` · `DELETE /api/voice/files` | add a Nemotron `.gguf` model by Hugging Face link, or cancel/delete an added model |
+| `POST /api/improve` | improve a dictated or typed question using your configured AI model (`query`, `llm`) |
 
 A response includes `search_results` (consensus-ranked hits with
 `found_by_families`), `results` (ranked passages), `highlight`, `llm_answer`
@@ -452,10 +499,19 @@ both directions are guarded:
 - **Keys are never logged.** The config's `Debug` output redacts them, and
   provider errors are scrubbed.
 - **Conversations stay on your disk** (`~/.searchwala/searchwala.db`). The
-  `/api/chats` endpoints answer only the SearchWala page on this machine:
-  requests from other origins, or with a non-local Host header (DNS
-  rebinding), get 403 even though the search API's CORS is permissive.
+  `/api/chats` and `/api/voice/*` endpoints answer only the SearchWala page on
+  this machine: requests from other origins, or with a non-local Host header
+  (DNS rebinding), get 403 even though the search API's CORS is permissive. The
+  origin check uses the actual `--bind` address rather than reading `BIND`
+  alone, and `GET /api/voice` additionally requires an `Origin` header.
   Deleted chats are overwritten on disk (`secure_delete`).
+- **Voice model and custom service guards.** The standard local model downloads
+  only on explicit click from a pinned Hugging Face revision and is verified
+  against its SHA-256 before activation. Added GGUF files are parsed with
+  strict header, metadata, array, dimension, and alignment bounds. Custom
+  speech service URLs are validated with `FilteredResolver` (preventing DNS
+  rebinding and unconditionally blocking cloud-metadata IPs), reject control
+  characters in API keys, disable redirects, and cap responses at 1 MiB.
 - **TTS is capped.** `/api/tts` is concurrency-limited.
 
 CORS is permissive for local use. If you expose the service, put it behind a
@@ -500,10 +556,16 @@ src/
   ssrf.rs             LLM endpoint validation, public-only scraping resolver
   cache_layer.rs      SERP + page caches        cache.rs   live sessions
   chats.rs            saved conversations (SQLite), memory for follow-ups
+  polish.rs           Improve query (intent rewriting with length/script/number checks)
+  voice/              shared speech backend contract, HTTP/WS endpoints, model
+                      downloader, Custom service client, and pure-Rust Nemotron
+                      3.5 ASR streaming engine (GGUF, mel, gain, FastConformer,
+                      RNN-T decoder, dual-language listener, SIMD kernels, pool)
   engines/            bing, brave, duckduckgo, yahoo, mojeek, wikipedia, wiby,
                       marginalia_api, openalex, arxiv, searxng, generic (template
                       engines), health (verdicts, challenge and soft-block detection)
   bin/eval.rs         nDCG / MRR / Recall harness   bin/intent_probe.rs
+  bin/voice_probe.rs  WAV transcription, WER and speed harness
 ui.html               the single-file web interface
 ```
 
