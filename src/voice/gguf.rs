@@ -18,7 +18,9 @@ use super::kernels::QMat;
 /// Values per block in the ggml Q8_0 layout, which is also our memory layout.
 pub const BLOCK: usize = 32;
 /// Values per super-block in the ggml K-quant layouts.
-const SUPER: usize = 256;
+pub(super) const SUPER: usize = 256;
+pub(super) const Q5K_BYTES: usize = 176;
+pub(super) const Q4K_BYTES: usize = 144;
 
 /// Settings, vocabulary and tensor list; about 1 MB in the published files.
 const MAX_HEADER: u64 = 32 << 20;
@@ -351,9 +353,9 @@ impl Gguf {
         Ok(out)
     }
 
-    /// A weight matrix in the engine's 8-bit layout. Q8_0 is copied as is;
-    /// other formats are decoded and requantized, which also keeps the
-    /// smaller downloads (Q4/Q5) as fast to run as the 8-bit one.
+    /// A weight matrix kept in Q8_0, Q5_K, or Q4_K directly (no unpacking to
+    /// 8-bit for Q5_K/Q4_K). Other formats (F16, F32, Q6_K) are stream-quantized
+    /// to Q8_0 without double-reading or allocating a full float tensor.
     pub fn matrix(&self, name: &str, rows: usize, cols: usize) -> Result<QMat, VoiceError> {
         let (kind, n, data) = self.raw(name)?;
         let expected = rows
@@ -362,17 +364,52 @@ impl Gguf {
         if n != expected || !cols.is_multiple_of(BLOCK) {
             return Err(bad(format!("{name} is not a {rows} x {cols} matrix")));
         }
-        if kind != Kind::Q8_0 {
-            return Ok(QMat::quantize(rows, cols, &self.floats(name, n)?));
+        match kind {
+            Kind::Q5K if cols.is_multiple_of(SUPER) => {
+                return Ok(QMat::from_q5k(rows, cols, data));
+            }
+            Kind::Q4K if cols.is_multiple_of(SUPER) => {
+                return Ok(QMat::from_q4k(rows, cols, data));
+            }
+            Kind::Q8_0 => {
+                let mut weights = Vec::with_capacity(n);
+                let mut scales = Vec::with_capacity(n / BLOCK);
+                for b in data.as_chunks::<34>().0 {
+                    scales.push(half(b[0], b[1]));
+                    // -128 never comes out of the quantizer and would break the
+                    // |x| * sign(w) trick in the kernels.
+                    weights.extend(b[2..].iter().map(|&v| (v as i8).max(-127)));
+                }
+                return Ok(QMat::from_parts(rows, cols, weights, scales));
+            }
+            _ => {}
         }
-        let mut weights = Vec::with_capacity(n);
-        let mut scales = Vec::with_capacity(n / BLOCK);
-        for b in data.as_chunks::<34>().0 {
-            scales.push(half(b[0], b[1]));
-            // -128 never comes out of the quantizer and would break the
-            // |x| * sign(w) trick in the kernels.
-            weights.extend(b[2..].iter().map(|&v| (v as i8).max(-127)));
+        let mut weights = vec![0i8; n];
+        let mut scales = vec![0f32; n / BLOCK];
+        let (per, size) = kind.block();
+        let mut buf = Vec::with_capacity(per.max(BLOCK));
+        let mut at = 0;
+        for b in data.chunks_exact(size) {
+            decode_block(kind, b, &mut buf);
+            if buf.len() >= BLOCK {
+                let ready = buf.len() / BLOCK * BLOCK;
+                super::kernels::quantize_raw(
+                    &buf[..ready],
+                    &mut weights[at..at + ready],
+                    &mut scales[at / BLOCK..(at + ready) / BLOCK],
+                );
+                at += ready;
+                let rem = buf.len() - ready;
+                if rem == 0 {
+                    buf.clear();
+                } else {
+                    buf.copy_within(ready.., 0);
+                    buf.truncate(rem);
+                }
+            }
         }
+        debug_assert_eq!(at, n);
+        debug_assert!(buf.is_empty());
         Ok(QMat::from_parts(rows, cols, weights, scales))
     }
 }
@@ -482,7 +519,7 @@ fn rename_nemo(
     Ok(())
 }
 
-fn half(lo: u8, hi: u8) -> f32 {
+pub(super) fn half(lo: u8, hi: u8) -> f32 {
     let h = u16::from_le_bytes([lo, hi]) as u32;
     let sign = (h & 0x8000) << 16;
     let exp = (h >> 10) & 0x1f;
@@ -495,7 +532,7 @@ fn half(lo: u8, hi: u8) -> f32 {
 }
 
 /// The eight 6-bit (scale, minimum) pairs shared by Q4_K and Q5_K.
-fn scales_and_mins(s: &[u8]) -> [(f32, f32); 8] {
+pub(super) fn scales_and_mins(s: &[u8]) -> [(f32, f32); 8] {
     let mut out = [(0.0, 0.0); 8];
     for i in 0..4 {
         let (d, m, hi) = (s[i], s[4 + i], s[8 + i]);
@@ -506,6 +543,14 @@ fn scales_and_mins(s: &[u8]) -> [(f32, f32); 8] {
         );
     }
     out
+}
+
+pub(super) fn decode_q5k_block(b: &[u8], out: &mut Vec<f32>) {
+    decode_block(Kind::Q5K, b, out);
+}
+
+pub(super) fn decode_q4k_block(b: &[u8], out: &mut Vec<f32>) {
+    decode_block(Kind::Q4K, b, out);
 }
 
 fn decode_block(kind: Kind, b: &[u8], out: &mut Vec<f32>) {
