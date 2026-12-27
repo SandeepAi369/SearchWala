@@ -3097,133 +3097,97 @@
       // and whatever it still misses can be played again.
       // How sessions listen: 'track' is ours, 'mic' the browser's own, and
       // 'wake' a short microphone session that gets the service going.
-      let how=canFeed&&trackWorks!==false?'track':'mic', woken=false, restarted=false;
-      let feed=null, play=0, end=0, quiet=0, spoken=0;
-      let rec=null, ended=false, stopping=null, failures=0, began=0;
-      // Certain text, where its sound ends, and how many results of the
-      // current session it includes. A new session continues from here.
-      let sealed={text:'',at:0,count:0};
-      // Current session: text before it, final and changeable results.
-      let before='', replay=false, settled='', tail='', open_=[];
-      // Words of an interrupted session, shown until they are heard again.
-      let ghost='', switched=false;
-      // Where the newest word was heard, and how often this sentence was cut.
-      let wordAt=0, cuts=0, asked=false;
-      const opened=Date.now();
-      let lastWord=opened;
-
-      const committed=()=>(replay?glueReplay:glue)(before,settled);
-      const loose=()=>tail||(settled?'':ghost);
+      const s={how:canFeed&&trackWorks!==false?'track':'mic',woken:false,restarted:false,
+        feed:null,play:0,end:0,quiet:0,spoken:0,rec:null,ended:false,stopping:null,
+        failures:0,began:0,sealed:{text:'',at:0,count:0},before:'',replay:false,
+        settled:'',tail:'',open:[],ghost:'',switched:false,wordAt:0,cuts:0,asked:false,
+        opened:Date.now(),lastWord:Date.now()};
+      const committed=()=>(s.replay?glueReplay:glue)(s.before,s.settled);
+      const loose=()=>s.tail||(s.settled?'':s.ghost);
       const show=()=>{const c=committed();on.text(c,glue(c,loose()).slice(c.length))};
-      const over=()=>{ended=true;clearInterval(clock);feed?.close()};
-      const fail=(code,detail)=>{if(!ended){over();rec?.abort();on.error(code,detail)}};
-      const done=()=>{
-        if(ended)return;
-        const text=glue(committed(),loose());
-        over();
-        if(auto&&text.trim())store('ss_voice_heard',lang);
-        on.end(text,stopping);
-      };
+      const over=()=>{s.ended=true;clearInterval(clock);s.feed?.close()};
+      const fail=(code,detail)=>{if(!s.ended){over();s.rec?.abort();on.error(code,detail)}};
+      const done=()=>{if(s.ended)return;const text=glue(committed(),loose());over();if(auto&&text.trim())store('ss_voice_heard',lang);on.end(text,s.stopping)};
       const joinResults=list=>list.map(r=>r[0]?.transcript||'').reduce(glue,'');
+      const maybeSwitch=(sentence,inTrack)=>{
+        const better=auto&&s.how===(inTrack?'track':'mic')&&!s.asked&&(!inTrack||!s.switched)&&judgeLanguage(sentence,lang);
+        if(!better||better===lang)return false;
+        if(inTrack)s.switched=true;
+        lang=better;restart();return true;
+      };
 
       function begin(){
-        if(ended)return;
-        const me=rec=new SpeechRec();
+        if(s.ended)return;
+        const me=s.rec=new SpeechRec();
         me.lang=lang;me.continuous=true;me.interimResults=true;
         if('processLocally' in me)me.processLocally=onDevice;
-        before=sealed.text;sealed.count=0;settled=tail='';open_=[];
-        replay=how==='track'&&play>sealed.at;began=Date.now();spoken=0;
+        s.before=s.sealed.text;s.sealed.count=0;s.settled=s.tail='';s.open=[];
+        s.replay=s.how==='track'&&s.play>s.sealed.at;s.began=Date.now();s.spoken=0;
         me.onstart=()=>{
-          if(me!==rec||ended)return;
-          if(how==='track')feed.playFrom(sealed.at);
+          if(me!==s.rec||s.ended)return;
+          if(s.how==='track')s.feed.playFrom(s.sealed.at);
           on.ready();on.language(lang);
         };
         // Edge says "start" even when it is about to refuse. Sound flowing for
         // a second is the sign that its service is awake.
         me.onaudiostart=()=>{
-          if(how==='wake')setTimeout(()=>{if(me===rec&&!ended){how='track';restart()}},1000);
+          if(s.how==='wake')setTimeout(()=>{if(me===s.rec&&!s.ended){s.how='track';restart()}},1000);
         };
         me.onresult=e=>{
-          if(me!==rec||ended)return;
-          lastWord=Date.now();spoken=failures=0;
-          if(how==='track')trackWorks=true;
+          if(me!==s.rec||s.ended)return;
+          s.lastWord=Date.now();s.spoken=s.failures=0;
+          if(s.how==='track')trackWorks=true;
           const list=[...e.results];
-          open_=list.slice(sealed.count);
-          const sentence=joinResults(open_);
-          if(auto&&how==='track'&&!switched&&!asked){
-            const better=judgeLanguage(sentence,lang);
-            if(better&&better!==lang){
-              // Wrong language: hear this sentence again in the other one.
-              switched=true;lang=better;
-              restart();
-              return;
-            }
-          }
-          settled=joinResults(list.filter(r=>r.isFinal));
-          tail=joinResults(list.filter(r=>!r.isFinal));
-          if(sentence.trim())ghost='';
+          s.open=list.slice(s.sealed.count);
+          const sentence=joinResults(s.open);
+          if(maybeSwitch(sentence,true))return;
+          s.settled=joinResults(list.filter(r=>r.isFinal));
+          s.tail=joinResults(list.filter(r=>!r.isFinal));
+          if(sentence.trim())s.ghost='';
           show();
-          if(tail)wordAt=play;
-          else if(sentence.trim()){
-            seal(committed(),list.length);
-            // Without a replay, at least the next sentence is heard right.
-            const better=auto&&how==='mic'&&!asked&&judgeLanguage(sentence,lang);
-            if(better&&better!==lang){lang=better;restart()}
-          }
+          if(s.tail)s.wordAt=s.play;
+          else if(sentence.trim()){seal(committed(),list.length);maybeSwitch(sentence,false)}
         };
         me.onerror=e=>{
-          if(me!==rec||ended||e.error==='no-speech'||e.error==='aborted')return;
+          if(me!==s.rec||s.ended||e.error==='no-speech'||e.error==='aborted')return;
           if(e.error==='network'){
-            // onend tries again, in another way if the track was refused.
-            if(how==='track'&&!trackWorks)trackRefused();else failures++;
+            if(s.how==='track'&&!trackWorks)trackRefused();else s.failures++;
             return;
           }
           // Safari may refuse a non-gesture auto-restart; keep what was already captured.
-          if(restarted&&how==='mic'&&(e.error==='not-allowed'||e.error==='service-not-allowed')&&glue(committed(),loose()).trim()){
-            done();return;
-          }
+          if(s.restarted&&s.how==='mic'&&(e.error==='not-allowed'||e.error==='service-not-allowed')&&glue(committed(),loose()).trim()){done();return}
           fail({'not-allowed':'denied','audio-capture':'no_mic','service-not-allowed':'not_allowed','language-not-supported':'language'}[e.error]||'failed',e.message||e.error);
         };
         me.onend=()=>{
-          if(me!==rec||ended)return;
-          if(asked){done();return}
-          if(Date.now()-began<800)failures++;
-          if(failures>=5){fail('network');return}
-          rec=null;
-          // Hear a cut sentence again, but only once, and not if it was
-          // complete anyway. A line that keeps failing must still move on.
-          if(how==='track'&&open_.length&&(cuts++>0||quiet>feed.perSecond*.5))seal(glue(committed(),tail),0);
+          if(me!==s.rec||s.ended)return;
+          if(s.asked){done();return}
+          if(Date.now()-s.began<800)s.failures++;
+          if(s.failures>=5){fail('network');return}
+          s.rec=null;
+          // Hear a cut sentence again once, unless it already ended in silence.
+          if(s.how==='track'&&s.open.length&&(s.cuts++>0||s.quiet>s.feed.perSecond*.5))seal(glue(committed(),s.tail),0);
           restart();
         };
-        try{me.start(...(how==='track'?[feed.track]:[]))}catch(e){fail('failed',e.message)}
+        try{me.start(...(s.how==='track'?[s.feed.track]:[]))}catch(e){fail('failed',e.message)}
       }
       function trackRefused(){
-        if(woken){trackWorks=false;how='mic'}else{woken=true;how='wake'}
-        began=0; // does not count as a failed session
-        console.info('voice: the browser refused our audio, continuing with',how);
+        s.how=s.woken?(trackWorks=false,'mic'):(s.woken=true,'wake');
+        s.began=0; // does not count as a failed session
+        console.info('voice: the browser refused our audio, continuing with',s.how);
       }
-      // Everything up to the newest word is certain now. A new session starts
-      // right after it, before whatever is said next.
       function seal(text,count){
-        const at=how==='track'?Math.min(wordAt||play,play-Math.round(feed.perSecond*.3)):0;
-        sealed={text,at:Math.max(sealed.at,at),count};
-        open_=[];switched=false;cuts=0;wordAt=0;ghost='';
+        const at=s.how==='track'?Math.min(s.wordAt||s.play,s.play-Math.round(s.feed.perSecond*.3)):0;
+        s.sealed={text,at:Math.max(s.sealed.at,at),count};
+        s.open=[];s.switched=false;s.cuts=0;s.wordAt=0;s.ghost='';
       }
-      // Start a new session from the last certain text.
       function restart(){
-        restarted=true;
-        if(how!=='mic'){
-          ghost=joinResults(open_)||ghost;
-          settled=tail='';before=sealed.text;replay=false;
-          feed.hold();
-        }else{
-          // Nothing can be replayed, so unconfirmed words are kept as they are.
-          sealed={text:glue(committed(),tail),at:0,count:0};
-          before=sealed.text;settled=tail='';
-        }
+        s.restarted=true;
+        if(s.how!=='mic'){s.ghost=joinResults(s.open)||s.ghost;s.feed.hold()}
+        else s.sealed={text:glue(committed(),s.tail),at:0,count:0};
+        s.before=s.sealed.text;s.settled=s.tail='';s.replay=false;
         show();
-        const old=rec, next=()=>setTimeout(begin,failures*400);
-        rec=null;
+        const old=s.rec, next=()=>setTimeout(begin,s.failures*400);
+        s.rec=null;
         if(!old){next();return}
         // One session at a time: with two, the service drops words of both.
         let gone=false;
@@ -3232,46 +3196,41 @@
         old.abort();
       }
       function onSound(d){
-        play=d.play;end=d.end;quiet=d.quiet;
+        s.play=d.play;s.end=d.end;s.quiet=d.quiet;
         on.level(ringLevel(d.rms));
-        const s=feed?.perSecond||375;
-        // Long silence is certain too; do not keep it for a replay.
-        if(how==='track'&&trackWorks&&!open_.length&&!ghost&&play-sealed.at>4*s)sealed.at=play-Math.round(3.5*s);
-        // A recognizer that stays silent while someone talks is stuck.
-        if(d.rms>.02)spoken+=d.blocks/s;
-        if(how==='track'&&rec&&!stopping&&spoken>(trackWorks?6:4)){
-          spoken=0;
-          if(!trackWorks)trackRefused();
-          restart();
+        const rate=s.feed?.perSecond||375;
+        if(s.how==='track'&&trackWorks&&!s.open.length&&!s.ghost&&s.play-s.sealed.at>4*rate)s.sealed.at=s.play-Math.round(3.5*rate);
+        if(d.rms>.02)s.spoken+=d.blocks/rate;
+        if(s.how==='track'&&s.rec&&!s.stopping&&s.spoken>(trackWorks?6:4)){
+          s.spoken=0;if(!trackWorks)trackRefused();restart();
         }
       }
       const clock=setInterval(()=>{
-        if(Date.now()-opened>VOICE_MAX_MS)stop('limit');
-        else if(Date.now()-lastWord>VOICE_SILENCE_MS)stop('silence');
+        if(Date.now()-s.opened>VOICE_MAX_MS)stop('limit');
+        else if(Date.now()-s.lastWord>VOICE_SILENCE_MS)stop('silence');
       },1000);
       async function stop(reason){
-        if(stopping||ended)return;
-        stopping=reason;
+        if(s.stopping||s.ended)return;
+        s.stopping=reason;
         const wait=ms=>new Promise(r=>setTimeout(r,ms));
-        if(feed&&how!=='mic'){
-          feed.closeMic();
-          // Let the recognizer hear everything first, replay included.
-          for(let i=0;i<450&&!ended&&(!rec||how==='wake'||(how==='track'&&play<end));i++)await wait(100);
+        if(s.feed&&s.how!=='mic'){
+          s.feed.closeMic();
+          for(let i=0;i<450&&!s.ended&&(!s.rec||s.how==='wake'||(s.how==='track'&&s.play<s.end));i++)await wait(100);
           await wait(250);
         }
-        if(ended)return;
-        asked=true;
-        if(!rec){done();return}
-        rec.stop();
-        setTimeout(done,4000); // some services never confirm the end
+        if(s.ended)return;
+        s.asked=true;
+        if(!s.rec){done();return}
+        s.rec.stop();
+        setTimeout(done,4000);
       }
       if(canFeed){
-        try{feed=await openFeed(onSound,code=>fail(code,'audio processing stopped'))}catch(e){over();throw e}
+        try{s.feed=await openFeed(onSound,code=>fail(code,'audio processing stopped'))}catch(e){over();throw e}
         if(!live()){over();return null}
       }else $('micBtn').classList.add('pulse');
       begin();
-      if(ended)return null;
-      return {stop:()=>stop('stopped'),cancel(){if(ended)return;over();rec?.abort()}};
+      if(s.ended)return null;
+      return {stop:()=>stop('stopped'),cancel(){if(s.ended)return;over();s.rec?.abort()}};
     }
 
     // ═══ Improve query ═══

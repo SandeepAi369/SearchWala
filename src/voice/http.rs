@@ -23,8 +23,9 @@ use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -108,7 +109,23 @@ pub fn routes(voice: Arc<Voice>) -> Router {
             "/api/voice/files",
             post(add_file_handler).delete(remove_file_handler),
         )
+        .layer(middleware::from_fn_with_state(
+            voice.clone(),
+            require_own_page,
+        ))
         .with_state(voice)
+}
+
+async fn require_own_page(
+    State(v): State<Arc<Voice>>,
+    headers: HeaderMap,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !(v.guard)(&headers) {
+        return forbidden();
+    }
+    next.run(request).await
 }
 
 fn forbidden() -> Response {
@@ -136,33 +153,21 @@ fn status(voice: &Voice) -> Response {
     .into_response()
 }
 
-async fn status_handler(State(v): State<Arc<Voice>>, headers: HeaderMap) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
+async fn status_handler(State(v): State<Arc<Voice>>) -> Response {
     status(&v)
 }
 
-async fn download_handler(State(v): State<Arc<Voice>>, headers: HeaderMap) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
+async fn download_handler(State(v): State<Arc<Voice>>) -> Response {
     v.model.download();
     status(&v)
 }
 
-async fn cancel_handler(State(v): State<Arc<Voice>>, headers: HeaderMap) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
+async fn cancel_handler(State(v): State<Arc<Voice>>) -> Response {
     v.model.cancel();
     status(&v)
 }
 
-async fn remove_handler(State(v): State<Arc<Voice>>, headers: HeaderMap) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
+async fn remove_handler(State(v): State<Arc<Voice>>) -> Response {
     v.local.unload().await;
     match v.model.remove() {
         Ok(()) => status(&v),
@@ -187,12 +192,8 @@ fn problem(code: StatusCode, error: impl std::fmt::Display) -> Response {
 
 async fn add_file_handler(
     State(v): State<Arc<Voice>>,
-    headers: HeaderMap,
     body: Result<Json<AddFile>, JsonRejection>,
 ) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
     let body = match body {
         Ok(Json(b)) => b,
         Err(e) => return e.into_response(),
@@ -225,12 +226,8 @@ async fn add_file_handler(
 /// Deletes an added model, or stops the one being added and forgets it.
 async fn remove_file_handler(
     State(v): State<Arc<Voice>>,
-    headers: HeaderMap,
     body: Result<Json<RemoveFile>, JsonRejection>,
 ) -> Response {
-    if !(v.guard)(&headers) {
-        return forbidden();
-    }
     let body = match body {
         Ok(Json(b)) => b,
         Err(e) => return e.into_response(),
@@ -255,7 +252,7 @@ async fn socket_handler(
 ) -> Response {
     // Browsers always name the origin of a WebSocket. Anything without one
     // is not our page.
-    if !headers.contains_key(header::ORIGIN) || !(v.guard)(&headers) {
+    if !headers.contains_key(header::ORIGIN) {
         return forbidden();
     }
     upgrade
