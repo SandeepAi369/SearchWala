@@ -8,7 +8,8 @@
   <meta name="description" content="Private meta-search with cited AI answers" />
   <meta name="color-scheme" content="dark light" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
   <script>
     // Apply the saved theme before first paint (no flash).
     (function(){try{const t=localStorage.getItem('ss_theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;}catch(_){}})();
@@ -735,9 +736,10 @@
       </div>
       <section class="v-section" id="voiceSection" aria-labelledby="voiceTitle">
         <h3 id="voiceTitle"><svg class="i"><use href="#i-mic"/></svg> Voice Settings</h3>
-        <div class="section-label">Turn speech into text with</div>
+        <div id="voiceBackendLabel" class="section-label">Turn speech into text with</div>
+        <div role="radiogroup" aria-labelledby="voiceBackendLabel">
         <label class="v-opt"><input type="radio" name="voiceBackend" value="browser" checked /><span><b>Browser <span class="tag">Default</span></b><small>Nothing to download. If your browser can't do it on this device, your voice goes to the browser's maker. You are asked before that happens.</small></span></label>
-        <label class="v-opt"><input type="radio" name="voiceBackend" value="local" /><span><b>Local <span class="tag accent">Recommended</span></b><small>Private: your voice never leaves this computer. Needs one 560 MB download and about 700 MB of memory while in use.</small></span></label>
+        <label class="v-opt"><input type="radio" name="voiceBackend" value="local" /><span><b>Local <span class="tag accent">Recommended</span></b><small>Private: your voice never leaves this computer. Needs one 560 MB download and about 500 MB of memory while in use.</small></span></label>
         <div id="voiceModel" class="v-model"><div class="row"><span>Speech model</span><span class="v-state">Checking…</span></div></div>
         <details id="voiceAdd" class="v-add">
           <summary>Add another speech model</summary>
@@ -746,6 +748,7 @@
           <p>Or copy the file into this folder yourself: <code id="voiceFolder"></code></p>
         </details>
         <label class="v-opt"><input type="radio" name="voiceBackend" value="custom" /><span><b>Custom service</b><small>Any speech model behind a web address: OpenAI, Groq, or a server you run. Your voice is sent to that address.</small></span></label>
+        </div>
         <div id="voiceCustom" class="v-model hidden">
           <div class="v-presets">Fill in: <button type="button" onclick="customPreset('openai')">OpenAI</button><button type="button" onclick="customPreset('groq')">Groq</button><button type="button" onclick="customPreset('own')">My own server</button></div>
           <div class="field"><label for="customUrl">Address</label><input id="customUrl" type="url" placeholder="https://…/v1" /></div>
@@ -786,6 +789,7 @@
 
   <dialog id="voiceDialog" aria-labelledby="voiceDialogTitle"></dialog>
   <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="voiceLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
   <script>
     // Runs before the main script and does not depend on it, so an error in
@@ -1287,6 +1291,7 @@
       }catch(e){toast('Could not open the chat: '+e.message,true);return}
       if(inflight&&currentConversationId!==id){inflight.abort();endRequest();setSearchingUI(false);stopStatus()}
       if(inflight&&currentConversationId===id)return; // already showing it live
+      cancelDictation();
       ttsReset();
       currentConversationId=conv.id;currentTurnId=null;
       setHash(conv.id);
@@ -2446,10 +2451,22 @@
       $('customLive').checked=store('ss_custom_live')!=='0';
       $('customLive').onchange=e=>store('ss_custom_live',e.target.checked?'1':'0');
       document.querySelectorAll('[name=voiceBackend]').forEach(i=>{
-        i.onchange=()=>{store('ss_voice_backend',i.value);syncVoiceUI();refreshVoiceModel()};
+        i.onchange=()=>{if(dictation)cancelDictation();store('ss_voice_backend',i.value);syncVoiceUI();refreshVoiceModel()};
       });
       $('voiceAutoSearch').checked=store('ss_voice_auto')==='1';
       $('voiceAutoSearch').onchange=e=>store('ss_voice_auto',e.target.checked?'1':'0');
+      window.addEventListener('pagehide',()=>{if(dictation)cancelDictation()});
+      $('voiceMenu').addEventListener('keydown',e=>{
+        const items=[...$('voiceMenu').querySelectorAll('.menu-item:not(:disabled)')];
+        if(!items.length)return;
+        const i=items.indexOf(document.activeElement);
+        let next=-1;
+        if(e.key==='ArrowDown')next=(i+1)%items.length;
+        else if(e.key==='ArrowUp')next=(i<=0?items.length:i)-1;
+        else if(e.key==='Home')next=0;
+        else if(e.key==='End')next=items.length-1;
+        if(next>=0){e.preventDefault();items[next].focus()}
+      });
       syncVoiceUI();
       setImproved(null);
       // Asks for the state only. Nothing but the Download button starts it.
@@ -2506,7 +2523,7 @@
         const local=voiceBackend()==='local';
         menu.innerHTML=allLangs().map(([c,n,own])=>{
           const off=local&&!localHas(c);
-          return `<button class="menu-item${c===voiceLang()?' active':''}" type="button" role="option" data-lang="${c}"${off?' disabled':''}><span class="m-body">${esc(own)}<small>${esc(c==='auto'?'Detects Hindi and English':n)}${off?' · not in this model':''}</small></span><svg class="i m-check"><use href="#i-check"/></svg></button>`;
+          return `<button class="menu-item${c===voiceLang()?' active':''}" type="button" role="option" aria-selected="${c===voiceLang()?'true':'false'}" data-lang="${c}"${off?' disabled':''}><span class="m-body">${esc(own)}<small>${esc(c==='auto'?'Detects Hindi and English':n)}${off?' · not in this model':''}</small></span><svg class="i m-check"><use href="#i-check"/></svg></button>`;
         }).join('')+'<div class="menu-sep"></div><button class="menu-item" type="button" data-add><svg class="i"><use href="#i-plus"/></svg><span class="m-body">Other language…</span></button><button class="menu-item" type="button" data-settings><svg class="i"><use href="#i-settings"/></svg><span class="m-body">Voice settings</span></button>';
         menu.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>setVoiceLang(b.dataset.lang));
         menu.querySelector('[data-add]').onclick=()=>{toggleVoiceMenu(false);addVoiceLang()};
@@ -2515,7 +2532,7 @@
       }
       menu.classList.toggle('hidden',!open);
       $('voiceLangBtn').setAttribute('aria-expanded',open?'true':'false');
-      if(open)menu.querySelector('.active')?.scrollIntoView({block:'nearest'});
+      if(open){const active=menu.querySelector('.active')||menu.querySelector('.menu-item:not(:disabled)');active?.scrollIntoView({block:'nearest'});active?.focus()}
     }
 
     // ── Local model download ──
@@ -2570,9 +2587,9 @@
       const option=(v,t)=>`<option value="${esc(v)}"${v===chosen?' selected':''}>${esc(t)}</option>`;
       const pct=arriving&&a.bytes?Math.floor((a.done||0)/a.bytes*100):0;
       box.innerHTML=(files.length?`<div class="row" style="margin-bottom:8px"><span>Model to use with Local</span></div><select id="voiceFile" aria-label="Speech model">${option('','Standard: Nemotron 3.5')}${files.map(f=>option(f.name,`${f.name} (${mb(f.bytes)} MB)`)).join('')}</select>${chosen?'<button type="button" data-drop style="margin-top:9px">Delete this model</button>':''}`:'')
-        +(arriving?`<div class="row" style="margin-top:${files.length?12:0}px"><span style="word-break:break-all">${esc(a.name)}</span><span class="v-state${a.error?'':' busy'}">${a.error?'Failed':pct+'%'}</span></div>${a.error?`<div class="err" style="margin:8px 0">${esc(a.error)}</div>`:`<div class="bar"><i style="width:${pct}%"></i></div>`}<button type="button" data-stop>${a.error?'Dismiss':'Cancel'}</button>`:'');
+        +(arriving?`<div class="row" style="margin-top:${files.length?12:0}px"><span style="word-break:break-all">${esc(a.name)}</span><span class="v-state${a.error?'':' busy'}">${a.error?'Failed':pct+'%'}</span></div>${a.error?`<div class="err" style="margin:8px 0">${esc(a.error)}</div>`:`<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`}<button type="button" data-stop>${a.error?'Dismiss':'Cancel'}</button>`:'');
       const pick=$('voiceFile');
-      if(pick)pick.onchange=()=>{store('ss_voice_file',pick.value);refreshVoiceModel()};
+      if(pick)pick.onchange=()=>{if(dictation)cancelDictation();store('ss_voice_file',pick.value);refreshVoiceModel()};
       const drop=box.querySelector('[data-drop]'), stop=box.querySelector('[data-stop]');
       if(drop)drop.onclick=()=>{if(confirm(`Delete ${chosen}?`)){store('ss_voice_file',null);refreshVoiceModel('files','DELETE',{name:chosen})}};
       if(stop)stop.onclick=()=>refreshVoiceModel('files','DELETE',{name:a.name});
@@ -2701,6 +2718,7 @@
       const d=dictation;
       if(!d)return;
       endDictation(d);
+      announceVoice('Voice typing cancelled');
       d.source?.cancel();
       writeQuery(d.original,d.before.length);
     }
@@ -2739,12 +2757,16 @@
       m.scrollTop=dom.queryInput.scrollTop;
     }
     dom.queryInput.addEventListener('scroll',()=>{$('queryMirror').scrollTop=dom.queryInput.scrollTop});
+    const announceVoice=msg=>{const el=$('voiceLive');if(el){el.textContent='';requestAnimationFrame(()=>{el.textContent=msg})}};
     function syncMic(){
       const s=dictation?.state, b=$('micBtn');
+      const was=b.getAttribute('aria-pressed')==='true';
       b.classList.toggle('on',s==='listening');
       b.classList.toggle('wait',s==='starting'||s==='stopping');
       b.setAttribute('aria-pressed',s?'true':'false');
       b.title=s?'Stop and keep the text (Esc to discard)':'Voice typing (Ctrl+Shift+Space)';
+      if(s==='listening')announceVoice('Listening');
+      else if(!s&&was)announceVoice('Voice typing stopped');
       if(!s){b.style.setProperty('--lvl',0);b.classList.remove('pulse')}
       dom.composer.classList.toggle('dictating',!!s);
       if(s)dom.queryInput.placeholder={starting:'Starting the microphone…',listening:'Listening… speak now',stopping:'Finishing…'}[s];
@@ -2822,7 +2844,8 @@
         if(!localHas(lang))throw voiceFail('language');
         start={backend:'local',language:model?lang:localLang(lang),...(model?{model}:{})};
       }
-      let stream, ctx, node, ws, ended=false, loudest=0;
+      let stream, ctx, node, silent, ws, ended=false, loudest=0;
+      const AudioCtx=window.AudioContext||window.webkitAudioContext;
       const release=()=>{stream?.getTracks().forEach(t=>t.stop());if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{})};
       const over=()=>{const was=ended;ended=true;release();return was};
       const cancel=()=>{if(over())return;if(ws?.readyState===1)ws.send('{"type":"cancel"}');ws?.close()};
@@ -2834,7 +2857,7 @@
         catch(e){throw micFail(e)}
         if(!live()){release();return null}
         stream.getAudioTracks()[0].onended=()=>fail('mic_lost');
-        ctx=new AudioContext();
+        ctx=new AudioCtx();
         const url=URL.createObjectURL(new Blob([MIC_WORKLET],{type:'text/javascript'}));
         await ctx.audioWorklet.addModule(url).finally(()=>URL.revokeObjectURL(url));
         if(ctx.state==='suspended')await ctx.resume();
@@ -2842,7 +2865,8 @@
       // Sound is captured from here on. What is said before the socket and
       // the model are ready is kept and sent afterwards.
       const queue=[];
-      node=new AudioWorkletNode(ctx,'mic',{numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});
+      node=new AudioWorkletNode(ctx,'mic',{numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:'explicit'});
+      silent=ctx.createGain();silent.gain.value=0;
       let flushed;
       const drained=new Promise(r=>flushed=r);
       node.port.onmessage=({data})=>{
@@ -2859,14 +2883,18 @@
       };
       ws.onmessage=({data})=>{
         if(ended)return;
-        const m=JSON.parse(data);
+        let m;
+        try{m=JSON.parse(data)}catch(_){fail('connection','invalid server message');return}
         if(m.type==='ready')on.ready();
         else if(m.type==='transcript')on.text(m.committed,m.tail);
         else if(m.type==='final'){over();on.end(m.text,m.reason)}
         else if(m.type==='error')fail(m.code,m.message);
       };
       ws.onclose=()=>fail('connection');
+      // Connect through a zero-gain node to destination so WebKit keeps calling process().
       ctx.createMediaStreamSource(stream).connect(node);
+      node.connect(silent);
+      silent.connect(ctx.destination);
       setTimeout(()=>{if(!ended&&live()&&loudest<1e-4)toast(voiceMessages.silent(),true,6500)},5000);
       return {cancel,async stop(){
         if(ended)return;
@@ -3005,8 +3033,9 @@
         // Edge's service understands 16 kHz tracks only. Firefox cannot open a
         // microphone at another rate than its own, and does not need it.
         let mic;
-        try{ctx=new AudioContext({sampleRate:16000});mic=ctx.createMediaStreamSource(stream)}
-        catch(_){ctx?.close().catch(()=>{});ctx=new AudioContext();mic=ctx.createMediaStreamSource(stream)}
+        const AudioCtx=window.AudioContext||window.webkitAudioContext;
+        try{ctx=new AudioCtx({sampleRate:16000});mic=ctx.createMediaStreamSource(stream)}
+        catch(_){ctx?.close().catch(()=>{});ctx=new AudioCtx();mic=ctx.createMediaStreamSource(stream)}
         const url=URL.createObjectURL(new Blob([FEED_WORKLET],{type:'text/javascript'}));
         await ctx.audioWorklet.addModule(url).finally(()=>URL.revokeObjectURL(url));
         if(ctx.state==='suspended')await ctx.resume();
@@ -3026,39 +3055,49 @@
     // with a network error until it has opened a microphone session itself.
     let trackWorks=null;
 
-    async function browserSource(chosen,on,live){
-      if(!SpeechRec)throw voiceFail('unsupported');
+    function browserSource(chosen,on,live){
+      if(!SpeechRec)return Promise.reject(voiceFail('unsupported'));
       const auto=chosen==='auto';
       let lang=auto?guessLanguage():chosen;
       const options={langs:auto?Object.keys(LANG_CLUES):[lang],processLocally:true,quality:'dictation'};
-      const state=await onDeviceState(options);
-      let onDevice=state==='available';
-      if(!onDevice&&store('ss_voice_consent')!=='1'){
-        if(!voiceStatus)await voiceApi('status').then(s=>voiceStatus=s,()=>{});
-        if(!live())return null;
-        const choice=await askVoiceConsent(state!=='unavailable');
-        if(!choice||!live())return null;
-        if(choice==='local'){
-          store('ss_voice_backend','local');
-          syncVoiceUI();
-          return serverSource(chosen,on,live);
-        }
-        if(choice==='install'){
-          toast('Downloading the language pack…',false,5000);
-          if(!await SpeechRec.install(options).catch(()=>false))throw voiceFail('pack');
-          onDevice=true;
-        }else{store('ss_voice_consent','1');syncVoiceUI()}
+      const canFeed=!!SpeechRec.available;
+      // Without on-device checks (Safari, Android) and once consent is saved,
+      // stay synchronous inside the click handler so start() keeps its user gesture.
+      if(!canFeed&&store('ss_voice_consent')==='1'){
+        return Promise.resolve(runBrowserRec(chosen,auto,lang,false,false,on,live));
       }
-      if(!live())return null;
+      return (async()=>{
+        const state=await onDeviceState(options);
+        let onDevice=state==='available';
+        if(!onDevice&&store('ss_voice_consent')!=='1'){
+          if(!voiceStatus)await voiceApi('status').then(s=>voiceStatus=s,()=>{});
+          if(!live())return null;
+          const choice=await askVoiceConsent(state!=='unavailable');
+          if(!choice||!live())return null;
+          if(choice==='local'){
+            store('ss_voice_backend','local');
+            syncVoiceUI();
+            return serverSource(chosen,on,live);
+          }
+          if(choice==='install'){
+            toast('Downloading the language pack…',false,5000);
+            if(!await SpeechRec.install(options).catch(()=>false))throw voiceFail('pack');
+            onDevice=true;
+          }else{store('ss_voice_consent','1');syncVoiceUI()}
+        }
+        if(!live())return null;
+        return runBrowserRec(chosen,auto,lang,onDevice,canFeed,on,live);
+      })();
+    }
 
+    async function runBrowserRec(chosen,auto,lang,onDevice,canFeed,on,live){
       // Browsers with the on-device check also accept a track. Given the raw
       // microphone, a recognizer ends its session at every longer pause and
       // is deaf while the next one starts. Given our track it keeps going,
       // and whatever it still misses can be played again.
-      const canFeed=!!SpeechRec.available;
       // How sessions listen: 'track' is ours, 'mic' the browser's own, and
       // 'wake' a short microphone session that gets the service going.
-      let how=canFeed&&trackWorks!==false?'track':'mic', woken=false;
+      let how=canFeed&&trackWorks!==false?'track':'mic', woken=false, restarted=false;
       let feed=null, play=0, end=0, quiet=0, spoken=0;
       let rec=null, ended=false, stopping=null, failures=0, began=0;
       // Certain text, where its sound ends, and how many results of the
@@ -3085,7 +3124,7 @@
         if(auto&&text.trim())store('ss_voice_heard',lang);
         on.end(text,stopping);
       };
-      const joinResults=list=>list.map(r=>r[0].transcript).reduce(glue,'');
+      const joinResults=list=>list.map(r=>r[0]?.transcript||'').reduce(glue,'');
 
       function begin(){
         if(ended)return;
@@ -3139,6 +3178,10 @@
             if(how==='track'&&!trackWorks)trackRefused();else failures++;
             return;
           }
+          // Safari may refuse a non-gesture auto-restart; keep what was already captured.
+          if(restarted&&how==='mic'&&(e.error==='not-allowed'||e.error==='service-not-allowed')&&glue(committed(),loose()).trim()){
+            done();return;
+          }
           fail({'not-allowed':'denied','audio-capture':'no_mic','service-not-allowed':'not_allowed','language-not-supported':'language'}[e.error]||'failed',e.message||e.error);
         };
         me.onend=()=>{
@@ -3168,6 +3211,7 @@
       }
       // Start a new session from the last certain text.
       function restart(){
+        restarted=true;
         if(how!=='mic'){
           ghost=joinResults(open_)||ghost;
           settled=tail='';before=sealed.text;replay=false;
@@ -3297,7 +3341,7 @@
         if(!$('modeMenu').classList.contains('hidden')){$('modeMenu').classList.add('hidden');dom.modePickerBtn?.setAttribute('aria-expanded','false');return}
         if(!$('categoryMenu').classList.contains('hidden')){$('categoryMenu').classList.add('hidden');dom.categoryBtn?.setAttribute('aria-expanded','false');return}
         if($('voiceDialog').open)return; // closes itself
-        if(!$('voiceMenu').classList.contains('hidden')){toggleVoiceMenu(false);return}
+        if(!$('voiceMenu').classList.contains('hidden')){toggleVoiceMenu(false);$('voiceLangBtn').focus();return}
         if(!dom.settingsDrawer.classList.contains('hidden')){closeSettings();return}
         if(dictation){cancelDictation();return}
         if(improving||improved){undoImprove();return}
