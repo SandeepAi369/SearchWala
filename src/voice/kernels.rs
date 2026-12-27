@@ -216,6 +216,7 @@ pub struct QInput {
     scales: Vec<f32>,
 }
 
+#[inline(always)]
 fn quantize_block(x: &[f32], q: &mut [i8]) -> f32 {
     let max = x.iter().fold(0f32, |m, v| m.max(v.abs()));
     if max == 0.0 || !max.is_finite() {
@@ -282,15 +283,9 @@ impl QMat {
     }
 
     pub fn quantize(rows: usize, cols: usize, x: &[f32]) -> Self {
-        let mut w = vec![0; x.len()];
-        let scales = x
-            .as_chunks::<BLOCK>()
-            .0
-            .iter()
-            .zip(w.as_chunks_mut::<BLOCK>().0)
-            .map(|(x, q)| quantize_block(x, q))
-            .collect();
-        Self::from_parts(rows, cols, w, scales)
+        let mut input = QInput::default();
+        input.set(x);
+        Self::from_parts(rows, cols, input.q, input.scales)
     }
 
     pub fn rows(&self) -> usize {
