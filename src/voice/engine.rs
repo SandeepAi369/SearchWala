@@ -21,6 +21,8 @@ use super::pool::Pool;
 /// Hindi word errors here, 8.13% at 80 ms and 6.81% at 1120 ms.
 pub const DEFAULT_LOOKAHEAD: usize = 3;
 
+pub const NOT_NEMOTRON: &str = "it is not a Nemotron 3.5 speech model in GGUF format";
+
 /// More threads than this gain little; memory bandwidth is the limit.
 const MAX_THREADS: usize = 4;
 
@@ -46,6 +48,9 @@ impl Engine {
             _ => VoiceError::ModelInvalid(e.to_string()),
         })?;
         let g = Gguf::open(file)?;
+        if !g.is_speech_model() {
+            return Err(VoiceError::ModelInvalid(NOT_NEMOTRON.into()));
+        }
         let encoder = Encoder::load(&g, lookahead, LOAD_THREADS)?;
         Ok(Arc::new(Self {
             mel: MelTables::default(),

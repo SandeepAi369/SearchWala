@@ -24,6 +24,8 @@ pub struct Gain {
     /// Level of recent loud syllables; `None` until speech is heard.
     level: Option<f32>,
     gain: f32,
+    /// Samples since the last speech; `None` before any was heard.
+    silence: Option<usize>,
 }
 
 impl Default for Gain {
@@ -33,6 +35,7 @@ impl Default for Gain {
             noise: 1e-3,
             level: None,
             gain: 1.0,
+            silence: None,
         }
     }
 }
@@ -50,12 +53,23 @@ impl Gain {
         self.pending.extend_from_slice(&pending[ready..]);
     }
 
+    pub fn since_speech(&self) -> Option<usize> {
+        self.silence
+    }
+
+    /// Wait for speech again, for the next sentence.
+    pub fn forget_speech(&mut self) {
+        self.silence = None;
+    }
+
     fn block(&mut self, x: &[f32], out: &mut Vec<f32>) {
         let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
         // The background follows dips at once and rises about 20% a second.
         self.noise = (self.noise * 1.002).min(rms.max(1e-6));
 
+        self.silence = self.silence.map(|n| n + x.len());
         if rms > MIN_SPEECH && rms > OVER_NOISE * self.noise {
+            self.silence = Some(0);
             self.level = Some(match self.level {
                 None => rms,
                 Some(l) if rms > l => l + 0.3 * (rms - l),

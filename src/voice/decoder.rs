@@ -112,27 +112,29 @@ impl Decoder {
         let mlp = get("prompt.hidden")?;
         let pieces = g.strings("tokenizer.ggml.tokens")?;
         let blank = g.usize("tokenizer.ggml.blank_token_id")?;
-        let auto = get("prompt.auto_id")?;
         if tags.len() != ids.len()
             || pieces.len() != vocab
             || blank >= vocab
-            || ids.iter().chain([&auto]).any(|&i| i >= prompts)
+            || ids.iter().any(|&i| i >= prompts)
         {
             return Err(VoiceError::ModelInvalid("inconsistent vocabulary".into()));
         }
         let lstm = (0..get("predictor.n_layers")?)
             .map(|i| {
+                let mut bias = g.floats(&format!("pred.lstm.{i}.bias"), 4 * hidden)?;
+                let second = format!("pred.lstm.{i}.bias2");
+                if g.has(&second) {
+                    axpy(1.0, &g.floats(&second, 4 * hidden)?, &mut bias);
+                }
                 Ok(Lstm {
                     input: g.matrix(&format!("pred.lstm.{i}.Wx"), 4 * hidden, hidden)?,
                     hidden: g.matrix(&format!("pred.lstm.{i}.Wh"), 4 * hidden, hidden)?,
-                    bias: g.floats(&format!("pred.lstm.{i}.bias"), 4 * hidden)?,
+                    bias,
                 })
             })
             .collect::<Result<_, VoiceError>>()?;
-        let mut languages: Vec<_> = tags.into_iter().zip(ids).collect();
-        languages.push(("auto".into(), auto));
         Ok(Self {
-            languages,
+            languages: tags.into_iter().zip(ids).collect(),
             prompts,
             pieces,
             blank,
@@ -146,6 +148,14 @@ impl Decoder {
             joint_pred: Linear::load(g, "joint.pred", joint, hidden)?,
             joint_out: Linear::load(g, "joint.out", vocab, joint)?,
         })
+    }
+
+    /// The tags this model file knows, `hi-IN` for example.
+    pub fn languages(&self) -> impl Iterator<Item = &str> {
+        self.languages
+            .iter()
+            .map(|(tag, _)| tag.as_str())
+            .filter(|t| *t != "auto")
     }
 
     pub fn start(&self, pool: &mut Pool, language: &str) -> Result<DecoderState, VoiceError> {

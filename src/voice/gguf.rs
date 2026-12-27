@@ -213,6 +213,9 @@ impl Gguf {
             _ => 32,
         };
         let data_start = r.at.next_multiple_of(align);
+        if meta.contains_key("asr.head_type") {
+            rename_nemo(&mut meta, &mut tensors)?;
+        }
         Ok(Self {
             meta,
             tensors,
@@ -233,6 +236,17 @@ impl Gguf {
             Value::Int(v) => usize::try_from(*v).map_err(|_| bad(format!("{key} is negative"))),
             _ => Err(bad(format!("{key} is not a number"))),
         }
+    }
+
+    /// Whether this is a Nemotron speech model, judged by its tensor names.
+    pub fn is_speech_model(&self) -> bool {
+        ["enc.blocks.0.attn.linear_q.weight", "prompt.mlp.0.weight"]
+            .iter()
+            .all(|t| self.has(t))
+    }
+
+    pub fn has(&self, tensor: &str) -> bool {
+        self.tensors.contains_key(tensor)
     }
 
     pub fn strings(&self, key: &str) -> Result<Vec<String>, VoiceError> {
@@ -326,6 +340,105 @@ impl Gguf {
         }
         Ok(QMat::from_parts(rows, cols, weights, scales))
     }
+}
+
+/// Files made with NVIDIA's NeMo tools hold the same model under other names.
+/// Most published fine-tunes use that layout. Translate it into ours.
+fn rename_nemo(
+    meta: &mut HashMap<String, Value>,
+    tensors: &mut HashMap<String, Tensor>,
+) -> Result<(), VoiceError> {
+    // Longer names first where one contains another.
+    const NAMES: &[(&str, &str)] = &[
+        ("encoder.pre_encode.", "enc.pre_encode."),
+        ("encoder.layers.", "enc.blocks."),
+        (".norm_feed_forward", ".norm_ff"),
+        (".feed_forward", ".ff"),
+        (".norm_self_att.", ".norm_attn."),
+        (".self_attn.", ".attn."),
+        (".conv.pointwise_conv", ".conv.pointwise"),
+        (".conv.depthwise_conv.", ".conv.depthwise."),
+        (".conv.batch_norm.", ".conv.bn."),
+        ("decoder.prediction.embed.", "pred.embed."),
+        ("decoder.prediction.dec_rnn.lstm.", "pred.lstm."),
+        ("joint.joint_net.2.", "joint.out."),
+        ("prompt_kernel.", "prompt.mlp."),
+    ];
+    let old = std::mem::take(tensors);
+    for (name, tensor) in old {
+        let mut name = NAMES.iter().fold(name, |n, (from, to)| n.replace(from, to));
+        // pred.lstm.ih_l0.weight -> pred.lstm.0.Wx, and so on. Both halves
+        // have a bias here; the engine adds them up.
+        for (part, weight, bias) in [("ih_l", "Wx", "bias"), ("hh_l", "Wh", "bias2")] {
+            if let Some(rest) = name.strip_prefix(&format!("pred.lstm.{part}")) {
+                name = match rest.split_once('.') {
+                    Some((layer, "weight")) => format!("pred.lstm.{layer}.{weight}"),
+                    Some((layer, "bias")) => format!("pred.lstm.{layer}.{bias}"),
+                    _ => name,
+                };
+                break;
+            }
+        }
+        tensors.insert(name, tensor);
+    }
+
+    for (ours, theirs) in [
+        ("encoder.d_model", "encoder.d_model"),
+        ("encoder.d_ff", "encoder.d_ff"),
+        ("encoder.n_heads", "encoder.n_heads"),
+        ("encoder.n_layers", "encoder.n_layers"),
+        ("encoder.att_context_left", "encoder.train_left_ctx"),
+        ("encoder.conv_kernel", "encoder.conv_kernel_size"),
+        ("encoder.subsampling_factor", "encoder.subsampling_factor"),
+        (
+            "encoder.subsampling_channels",
+            "encoder.subsampling_conv_channels",
+        ),
+        ("predictor.hidden", "rnnt.pred_hidden"),
+        ("predictor.n_layers", "rnnt.pred_num_layers"),
+        ("predictor.vocab", "rnnt.vocab_size"),
+        ("joint.hidden", "rnnt.joint_dim"),
+        ("prompt.num_prompts", "rnnt.num_prompts"),
+    ] {
+        if let Some(v) = meta.get(&format!("asr.{theirs}")) {
+            meta.insert(format!("stt.parakeet.{ours}"), v.clone());
+        }
+    }
+    if let Some(Value::Int(kernel)) = meta.get("asr.encoder.conv_kernel_size") {
+        let left = Value::Int(kernel - 1);
+        meta.insert("stt.parakeet.encoder.conv_context_left".into(), left);
+    }
+    // Weights are stored inputs first, so the second size is the outputs.
+    if let Some(t) = tensors.get("prompt.mlp.0.weight") {
+        let hidden = *t.dims.get(1).unwrap_or(&0) as i64;
+        meta.insert("stt.parakeet.prompt.hidden".into(), Value::Int(hidden));
+    }
+    if let Some(blank) = meta.get("asr.rnnt.blank_id").cloned() {
+        meta.insert("tokenizer.ggml.blank_token_id".into(), blank);
+    }
+    // The vocabulary leaves out the blank, which comes last.
+    if let Some(Value::Array(mut pieces)) = meta.remove("asr.tokenizer.vocab") {
+        pieces.push(Value::Str("<blank>".into()));
+        meta.insert("tokenizer.ggml.tokens".into(), Value::Array(pieces));
+    }
+    // Languages come as "hi-IN:6".
+    let Some(Value::Array(prompts)) = meta.remove("asr.rnnt.prompt_dictionary") else {
+        return Err(bad("the model lists no languages"));
+    };
+    let (mut tags, mut ids) = (Vec::new(), Vec::new());
+    for p in &prompts {
+        let Value::Str(p) = p else { continue };
+        let Some((tag, id)) = p.rsplit_once(':') else {
+            continue;
+        };
+        let id = id.parse().map_err(|_| bad("damaged language list"))?;
+        tags.push(Value::Str(tag.into()));
+        ids.push(Value::Int(id));
+    }
+    let key = "stt.parakeet.prompt.dictionary";
+    meta.insert(format!("{key}.locales"), Value::Array(tags));
+    meta.insert(format!("{key}.indices"), Value::Array(ids));
+    Ok(())
 }
 
 fn half(lo: u8, hi: u8) -> f32 {

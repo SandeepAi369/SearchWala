@@ -5,9 +5,9 @@
 //
 //   Browser  the page's own SpeechRecognition; never reaches this server
 //   Local    our Rust engine (`engine.rs`); audio stays on this machine
-//   Cloud    a provider the user pays with their own key (BYOK)
+//   Custom   any speech service the user enters, with their own key
 //
-// Local and Cloud implement the traits below. The Browser backend lives in the
+// Local and Custom implement the traits below. The Browser backend lives in the
 // page and turns recognition results into the same `VoiceEvent`s, so the text
 // box has one code path whichever backend is active.
 //
@@ -27,7 +27,7 @@ pub enum BackendKind {
     #[default]
     Browser,
     Local,
-    Cloud,
+    Custom,
 }
 
 /// Whether a backend can start right now, for the settings page.
@@ -44,11 +44,6 @@ pub enum BackendStatus {
     Downloading {
         done: u64,
         bytes: u64,
-    },
-    /// No API key was supplied.
-    NeedsKey,
-    Unavailable {
-        reason: String,
     },
 }
 
@@ -75,15 +70,20 @@ impl std::fmt::Debug for ApiKey {
     }
 }
 
-/// Provider settings for the Cloud backend, sent by the page per session.
+fn yes() -> bool {
+    true
+}
+
+/// The service for the Custom backend, sent by the page per recording.
 #[derive(Debug, Clone, Deserialize)]
-pub struct CloudConfig {
-    pub provider: String,
-    pub api_key: ApiKey,
+pub struct CustomConfig {
+    pub base_url: String,
+    pub model: String,
     #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub base_url: Option<String>,
+    pub api_key: Option<ApiKey>,
+    /// Show words while speaking, at the price of more requests.
+    #[serde(default = "yes")]
+    pub live: bool,
 }
 
 /// What the page asks for when the mic is clicked.
@@ -95,7 +95,10 @@ pub struct SessionConfig {
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
-    pub cloud: Option<CloudConfig>,
+    pub custom: Option<CustomConfig>,
+    /// Local only: a model file the user added, instead of the standard one.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// The whole dictated text so far, not a delta, so a lost or repeated update
@@ -140,7 +143,6 @@ pub enum VoiceError {
     Protocol,
     ModelMissing,
     ModelInvalid(String),
-    KeyMissing,
     /// Upstream provider refused or failed.
     Provider(String),
     Internal(String),
@@ -156,7 +158,6 @@ impl VoiceError {
             Self::Protocol => "protocol",
             Self::ModelMissing => "model_missing",
             Self::ModelInvalid(_) => "model_invalid",
-            Self::KeyMissing => "key_missing",
             Self::Provider(_) => "provider",
             Self::Internal(_) => "internal",
         }
@@ -172,7 +173,6 @@ impl std::fmt::Display for VoiceError {
             Self::Protocol => f.write_str("the page sent an unexpected voice message"),
             Self::ModelMissing => f.write_str("the speech model has not been downloaded"),
             Self::ModelInvalid(why) => write!(f, "the speech model cannot be used: {why}"),
-            Self::KeyMissing => f.write_str("this provider needs an API key"),
             Self::Provider(why) => write!(f, "the speech provider failed: {why}"),
             Self::Internal(why) => write!(f, "voice typing failed: {why}"),
         }
@@ -242,16 +242,18 @@ mod tests {
     fn browser_is_the_default_backend() {
         let c: SessionConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(c.backend, BackendKind::Browser);
-        assert!(c.language.is_none() && c.cloud.is_none());
+        assert!(c.language.is_none() && c.custom.is_none());
     }
 
     #[test]
     fn api_key_never_appears_in_debug_output() {
         let c: SessionConfig = serde_json::from_str(
-            r#"{"backend":"cloud","cloud":{"provider":"openai","api_key":"sk-secret"}}"#,
+            r#"{"backend":"custom","custom":{"base_url":"https://x/v1","model":"m","api_key":"sk-secret"}}"#,
         )
         .unwrap();
         assert!(!format!("{c:?}").contains("sk-secret"));
-        assert_eq!(c.cloud.unwrap().api_key.expose(), "sk-secret");
+        let custom = c.custom.unwrap();
+        assert!(custom.live);
+        assert_eq!(custom.api_key.unwrap().expose(), "sk-secret");
     }
 }

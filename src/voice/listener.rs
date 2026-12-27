@@ -45,11 +45,15 @@ pub struct Listener {
 
 impl Listener {
     pub fn new(d: &Decoder, pool: &mut Pool, language: &str) -> Result<Self, VoiceError> {
-        let tags = if language == "auto" {
-            &AUTO[..]
-        } else {
-            &[language]
-        };
+        let mut tags = vec![language];
+        if language == "auto" {
+            // A model made for one language may lack Hindi or English.
+            let known: Vec<&str> = d.languages().collect();
+            tags = AUTO.into_iter().filter(|t| known.contains(t)).collect();
+            if tags.is_empty() {
+                tags.extend(known.first());
+            }
+        }
         Ok(Self {
             decoders: tags
                 .iter()

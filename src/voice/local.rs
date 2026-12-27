@@ -6,6 +6,7 @@
 // transcription never stalls searches being served at the same time.
 // ============================================================================
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -34,7 +35,8 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 
 pub struct LocalBackend {
     model: Arc<ModelStore>,
-    engine: Mutex<Option<Arc<Engine>>>,
+    /// The model in memory and the file it came from.
+    engine: Mutex<Option<(PathBuf, Arc<Engine>)>>,
     /// Counts recordings, so an old idle timer can tell it is out of date.
     recordings: AtomicU64,
     idle: Duration,
@@ -63,19 +65,28 @@ impl LocalBackend {
 
     /// The loaded model. The lock is held while loading, so two recordings
     /// started together load it once.
-    async fn engine(&self) -> Result<Arc<Engine>, VoiceError> {
+    async fn engine(&self, path: PathBuf) -> Result<Arc<Engine>, VoiceError> {
         let mut slot = self.engine.lock().await;
-        if let Some(e) = &*slot {
+        if let Some((_, e)) = slot.as_ref().filter(|(loaded, _)| *loaded == path) {
             return Ok(e.clone());
         }
-        if !self.model.is_ready() {
-            return Err(VoiceError::ModelMissing);
-        }
-        let path = self.model.path();
-        let loaded = spawn_blocking(move || Engine::load(&path, DEFAULT_LOOKAHEAD))
+        // Free the other model first; two would need twice the memory.
+        *slot = None;
+        let from = path.clone();
+        let loaded = spawn_blocking(move || Engine::load(&from, DEFAULT_LOOKAHEAD))
             .await
             .map_err(stopped)??;
-        Ok(slot.insert(loaded).clone())
+        *slot = Some((path, loaded.clone()));
+        Ok(loaded)
+    }
+
+    /// The file to use: one the user added, or the standard model.
+    fn file(&self, custom: Option<&str>) -> Result<PathBuf, VoiceError> {
+        match custom {
+            Some(name) => self.model.custom_path(name),
+            None => self.model.is_ready().then(|| self.model.path()),
+        }
+        .ok_or(VoiceError::ModelMissing)
     }
 
     /// Free the model's memory. A recording in progress keeps its own handle
@@ -125,7 +136,9 @@ impl SpeechBackend for LocalBackend {
 
     async fn open(&self, config: SessionConfig) -> Result<Box<dyn SpeechSession>, VoiceError> {
         let language = config.language.unwrap_or_else(|| "auto".into());
-        if language != "auto" && !LANGUAGES.contains(&language.as_str()) {
+        // An added model knows its own languages and refuses the others.
+        let standard = config.model.is_none();
+        if standard && language != "auto" && !LANGUAGES.contains(&language.as_str()) {
             return Err(VoiceError::UnsupportedLanguage(language));
         }
         // Counted before loading, so a timer cannot unload what we load.
@@ -133,7 +146,7 @@ impl SpeechBackend for LocalBackend {
             backend: self.me.clone(),
             number: self.recordings.fetch_add(1, Ordering::SeqCst) + 1,
         };
-        let engine = self.engine().await?;
+        let engine = self.engine(self.file(config.model.as_deref())?).await?;
         let recording = spawn_blocking(move || engine.record(&language, default_threads()))
             .await
             .map_err(stopped)??;

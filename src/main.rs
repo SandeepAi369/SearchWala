@@ -1250,6 +1250,10 @@ fn build_app_router(
         .route("/health/cache", get(cache_stats_handler))
         .with_state(state);
 
+    let only_this_machine = matches!(
+        bind_host.as_str(),
+        "127.0.0.1" | "localhost" | "::1" | "[::1]"
+    );
     let speech_model = voice::model::ModelStore::new(
         voice::model::ModelFile::nemotron_q5(),
         chats::ChatStore::data_dir().join("models"),
@@ -1257,6 +1261,7 @@ fn build_app_router(
     app = app.merge(voice::http::routes(voice::http::Voice::new(
         speech_model,
         from_own_page,
+        only_this_machine || ssrf::allow_local_from_env(),
     )));
 
     if let Some(mcp_srv) = mcp_server {

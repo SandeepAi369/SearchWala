@@ -37,7 +37,8 @@ const ALWAYS_BLOCKED_IPS: &[Ipv4Addr] = &[
     Ipv4Addr::new(100, 100, 100, 200), // Alibaba Cloud
 ];
 
-fn allow_local_from_env() -> bool {
+/// Whether the operator allows model servers on this machine and network.
+pub fn allow_local_from_env() -> bool {
     matches!(
         std::env::var("ALLOW_LOCAL_LLM").as_deref(),
         Ok("1") | Ok("true") | Ok("yes")

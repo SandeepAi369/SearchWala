@@ -5,6 +5,8 @@
 //   POST   /api/voice/model         download the local model
 //   POST   /api/voice/model/cancel  stop the download
 //   DELETE /api/voice/model         delete the local model
+//   POST   /api/voice/files         add a model by its Hugging Face link
+//   DELETE /api/voice/files         stop adding, or delete an added model
 //   GET    /api/voice               WebSocket, one recording
 //
 // WebSocket: the page sends `{"type":"start",...SessionConfig}`, then binary
@@ -16,9 +18,10 @@
 // without this check any website could use the engine through a visitor.
 // ============================================================================
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -30,10 +33,12 @@ use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use super::backend::{
-    BackendKind, EndReason, SessionConfig, SpeechBackend, VoiceError, VoiceEvent, SAMPLE_RATE,
+    BackendKind, BackendStatus, EndReason, SessionConfig, SpeechBackend, VoiceError, VoiceEvent,
+    SAMPLE_RATE,
 };
+use super::custom::CustomBackend;
 use super::local::{LocalBackend, LANGUAGES};
-use super::model::ModelStore;
+use super::model::{ModelFile, ModelStore};
 
 /// Longest recording.
 const MAX_SECONDS: usize = 10 * 60;
@@ -49,27 +54,39 @@ pub type Guard = fn(&HeaderMap) -> bool;
 
 pub struct Voice {
     local: Arc<LocalBackend>,
+    custom: CustomBackend,
     model: Arc<ModelStore>,
+    /// The model being added by link, or the last one.
+    adding: Mutex<Option<Arc<ModelStore>>>,
     /// One recording at a time: the engine wants the whole CPU.
     slot: Arc<Semaphore>,
     guard: Guard,
 }
 
 impl Voice {
-    pub fn new(model: Arc<ModelStore>, guard: Guard) -> Arc<Self> {
+    /// `allow_local`: whether a custom speech service may be on this machine
+    /// or network. Safe when only this machine can reach SearchWala.
+    pub fn new(model: Arc<ModelStore>, guard: Guard, allow_local: bool) -> Arc<Self> {
         Arc::new(Self {
             local: LocalBackend::new(model.clone()),
+            custom: CustomBackend { allow_local },
             model,
+            adding: Mutex::default(),
             slot: Arc::new(Semaphore::new(1)),
             guard,
         })
+    }
+
+    fn adding(&self) -> MutexGuard<'_, Option<Arc<ModelStore>>> {
+        self.adding.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn backend(&self, kind: BackendKind) -> Result<&dyn SpeechBackend, VoiceError> {
         match kind {
             BackendKind::Local => Ok(&*self.local),
             // Browser recognition never reaches the server.
-            BackendKind::Browser | BackendKind::Cloud => Err(VoiceError::BackendUnavailable),
+            BackendKind::Custom => Ok(&self.custom),
+            BackendKind::Browser => Err(VoiceError::BackendUnavailable),
         }
     }
 }
@@ -83,6 +100,10 @@ pub fn routes(voice: Arc<Voice>) -> Router {
             post(download_handler).delete(remove_handler),
         )
         .route("/api/voice/model/cancel", post(cancel_handler))
+        .route(
+            "/api/voice/files",
+            post(add_file_handler).delete(remove_file_handler),
+        )
         .with_state(voice)
 }
 
@@ -96,9 +117,17 @@ fn forbidden() -> Response {
 }
 
 fn status(voice: &Voice) -> Response {
+    let adding = voice.adding().as_ref().map(|a| {
+        let mut state = serde_json::json!(a.status());
+        state["name"] = a.name().into();
+        state
+    });
     Json(serde_json::json!({
         "local": voice.local.status(),
         "languages": LANGUAGES,
+        "files": voice.model.custom_files(),
+        "adding": adding,
+        "folder": voice.model.dir(),
     }))
     .into_response()
 }
@@ -133,11 +162,85 @@ async fn remove_handler(State(v): State<Arc<Voice>>, headers: HeaderMap) -> Resp
     v.local.unload().await;
     match v.model.remove() {
         Ok(()) => status(&v),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-            .into_response(),
+        Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+#[derive(Deserialize)]
+struct AddFile {
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct RemoveFile {
+    name: String,
+}
+
+fn problem(code: StatusCode, error: impl std::fmt::Display) -> Response {
+    let error = error.to_string();
+    (code, Json(serde_json::json!({ "error": error }))).into_response()
+}
+
+async fn add_file_handler(
+    State(v): State<Arc<Voice>>,
+    headers: HeaderMap,
+    body: Result<Json<AddFile>, JsonRejection>,
+) -> Response {
+    if !(v.guard)(&headers) {
+        return forbidden();
+    }
+    let body = match body {
+        Ok(Json(b)) => b,
+        Err(e) => return e.into_response(),
+    };
+    let busy = |v: &Voice| {
+        let adding = v.adding();
+        let running = |a: &Arc<ModelStore>| matches!(a.status(), BackendStatus::Downloading { .. });
+        adding.as_ref().is_some_and(running)
+    };
+    if busy(&v) {
+        return problem(StatusCode::CONFLICT, "another model is being added");
+    }
+    let file = match ModelFile::from_link(&body.url).await {
+        Ok(f) if f.name == v.model.name() => {
+            return problem(StatusCode::BAD_REQUEST, "this is the standard model");
+        }
+        Ok(f) => f,
+        Err(e) => return problem(StatusCode::BAD_REQUEST, e),
+    };
+    // Checked again: two clicks could both have waited for Hugging Face.
+    if busy(&v) {
+        return problem(StatusCode::CONFLICT, "another model is being added");
+    }
+    let store = ModelStore::new(file, v.model.dir().to_path_buf());
+    store.download();
+    *v.adding() = Some(store);
+    status(&v)
+}
+
+/// Deletes an added model, or stops the one being added and forgets it.
+async fn remove_file_handler(
+    State(v): State<Arc<Voice>>,
+    headers: HeaderMap,
+    body: Result<Json<RemoveFile>, JsonRejection>,
+) -> Response {
+    if !(v.guard)(&headers) {
+        return forbidden();
+    }
+    let body = match body {
+        Ok(Json(b)) => b,
+        Err(e) => return e.into_response(),
+    };
+    let adding = v.adding().take_if(|a| a.name() == body.name);
+    let removed = match (adding, v.model.custom_path(&body.name)) {
+        (Some(a), _) => a.remove(),
+        (None, Some(path)) => std::fs::remove_file(path),
+        (None, None) => return problem(StatusCode::NOT_FOUND, "there is no such model"),
+    };
+    v.local.unload().await;
+    match removed {
+        Ok(()) => status(&v),
+        Err(e) => problem(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
@@ -267,7 +370,7 @@ mod tests {
     }
 
     async fn serve(model: Arc<ModelStore>) -> String {
-        let voice = Voice::new(model, guard);
+        let voice = Voice::new(model, guard, false);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(l, routes(voice)).await });
@@ -316,6 +419,8 @@ mod tests {
             ("POST", "model"),
             ("POST", "model/cancel"),
             ("DELETE", "model"),
+            ("POST", "files"),
+            ("DELETE", "files"),
         ] {
             let r = client
                 .request(
@@ -339,8 +444,12 @@ mod tests {
             (Ws::text(r#"{"type":"stop"}"#), "protocol"),
             (Ws::binary(vec![0, 0]), "protocol"),
             (
-                Ws::text(r#"{"type":"start","backend":"cloud"}"#),
+                Ws::text(r#"{"type":"start","backend":"browser"}"#),
                 "backend_unavailable",
+            ),
+            (
+                Ws::text(r#"{"type":"start","backend":"local","model":"../secret.gguf"}"#),
+                "model_missing",
             ),
             (
                 Ws::text(r#"{"type":"start","backend":"local","language":"xx"}"#),
@@ -369,7 +478,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sw-voice-{}-opt-in", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = ModelFile {
-            name: "m.gguf",
+            name: "m.gguf".into(),
             url,
             bytes: 10,
             sha256: "00".into(),

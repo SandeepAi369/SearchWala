@@ -18,9 +18,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::task::{spawn_blocking, AbortHandle};
 
 use super::backend::BackendStatus;
+use super::engine::NOT_NEMOTRON;
+use super::gguf::Gguf;
 
 pub struct ModelFile {
-    pub name: &'static str,
+    pub name: String,
     pub url: String,
     pub bytes: u64,
     pub sha256: String,
@@ -31,12 +33,109 @@ impl ModelFile {
     /// Same Hindi accuracy as the 8-bit file in our tests, 191 MB smaller.
     pub fn nemotron_q5() -> Self {
         Self {
-            name: "nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf",
+            name: "nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf".into(),
             url: "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf".into(),
             bytes: 559_647_200,
             sha256: "86429e8c4f7fdcf9b3312269ad1ca6669478ba7805331c4aea7a2e33e9910d65".into(),
         }
     }
+
+    /// The model behind a Hugging Face link the user pasted. Its size and
+    /// checksum come from Hugging Face, and the beginning is read first, so
+    /// an unsuitable file is refused before hundreds of megabytes arrive.
+    pub async fn from_link(link: &str) -> Result<Self, String> {
+        let (url, name) = file_link(link)?;
+        let failed = |e: wreq::Error| format!("Hugging Face could not be reached: {e}");
+        let client = |redirects| {
+            wreq::Client::builder()
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(Duration::from_secs(60))
+                .redirect(redirects)
+                .https_only(true)
+                .build()
+                .map_err(failed)
+        };
+        // The answer describing the file is itself a redirect to storage.
+        let head = client(wreq::redirect::Policy::none())?
+            .head(&url)
+            .send()
+            .await
+            .map_err(failed)?;
+        let header = |name: &str| Some(head.headers().get(name)?.to_str().ok()?.trim_matches('"'));
+        let bytes = header("x-linked-size").and_then(|v| v.parse::<u64>().ok());
+        let sha256 = header("x-linked-etag").filter(|v| v.len() == 64);
+        let (Some(bytes), Some(sha256)) = (bytes, sha256) else {
+            return Err(match head.status().as_u16() {
+                401 | 403 => "this file is private or needs a Hugging Face login".into(),
+                404 => "there is no such file on Hugging Face".into(),
+                _ => "this link does not lead to a model file".into(),
+            });
+        };
+        if bytes > MAX_CUSTOM {
+            return Err("the file is larger than 3 GB".into());
+        }
+        let start = client(wreq::redirect::Policy::limited(5))?
+            .get(&url)
+            .header("Range", format!("bytes=0-{}", HEADER.min(bytes) - 1))
+            .send()
+            .await
+            .map_err(failed)?;
+        if start.status().as_u16() != 206 {
+            return Err(format!("the download server answered {}", start.status()));
+        }
+        let start = start.bytes().await.map_err(failed)?;
+        let model = Gguf::open(std::io::Cursor::new(start.to_vec()));
+        if !model.is_ok_and(|g| g.is_speech_model()) {
+            return Err(NOT_NEMOTRON.into());
+        }
+        Ok(Self {
+            name,
+            url,
+            bytes,
+            sha256: sha256.to_string(),
+        })
+    }
+}
+
+/// Largest model file a user may add.
+const MAX_CUSTOM: u64 = 3_000_000_000;
+/// Enough to hold the settings and names at the start of a model file.
+const HEADER: u64 = 8_000_000;
+
+/// The download address and file name of a Hugging Face link, which people
+/// copy either from the file's page (`blob`) or its button (`resolve`).
+fn file_link(link: &str) -> Result<(String, String), String> {
+    let hint = "paste the link of a .gguf file on huggingface.co";
+    let url = url::Url::parse(link.trim()).map_err(|_| hint.to_string())?;
+    let parts: Vec<&str> = url.path_segments().into_iter().flatten().collect();
+    let [owner, repo, "blob" | "resolve", revision, path @ ..] = &parts[..] else {
+        return Err(hint.into());
+    };
+    let name = path.last().copied().unwrap_or_default();
+    if url.scheme() != "https" || url.host_str() != Some("huggingface.co") || !is_model_name(name) {
+        return Err(hint.into());
+    }
+    let path = path.join("/");
+    let url = format!("https://huggingface.co/{owner}/{repo}/resolve/{revision}/{path}");
+    Ok((url, name.to_string()))
+}
+
+/// A plain .gguf file name: no folders, nothing hidden.
+fn is_model_name(name: &str) -> bool {
+    name.len() > 5
+        && name.len() < 200
+        && name.ends_with(".gguf")
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-+ ()".contains(c))
+}
+
+/// A model file the user added, by link or by copying it into the folder.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CustomFile {
+    pub name: String,
+    pub bytes: u64,
 }
 
 /// Tries in a row that bring no new data before giving up.
@@ -80,7 +179,40 @@ impl ModelStore {
     }
 
     pub fn path(&self) -> PathBuf {
-        self.dir.join(self.file.name)
+        self.dir.join(&self.file.name)
+    }
+
+    /// The other models in the folder, by name.
+    pub fn custom_files(&self) -> Vec<CustomFile> {
+        let mut files: Vec<CustomFile> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                // Follows links, which spare a second copy of a large file.
+                let meta = std::fs::metadata(e.path()).ok()?;
+                (meta.is_file() && name != self.file.name && is_model_name(&name)).then_some(
+                    CustomFile {
+                        name,
+                        bytes: meta.len(),
+                    },
+                )
+            })
+            .collect();
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        files
+    }
+
+    /// Path of an added model. Only names from `custom_files` count, so a
+    /// request cannot reach outside the folder.
+    pub fn custom_path(&self, name: &str) -> Option<PathBuf> {
+        let known = self.custom_files().iter().any(|f| f.name == name);
+        known.then(|| self.dir.join(name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.file.name
     }
 
     fn part(&self) -> PathBuf {
@@ -339,7 +471,7 @@ mod tests {
             .map(|b| format!("{b:02x}"))
             .collect();
         let file = ModelFile {
-            name: "m.gguf",
+            name: "m.gguf".into(),
             url,
             bytes: body().len() as u64,
             sha256: sha256.map_or(hash, str::to_string),
@@ -403,6 +535,54 @@ mod tests {
         assert_eq!(f.sha256.len(), 64);
         let revision = f.url.split('/').nth(6).unwrap();
         assert!(revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert!(f.url.ends_with(f.name));
+        assert!(f.url.ends_with(&f.name));
+    }
+
+    #[test]
+    fn only_model_files_on_hugging_face_are_accepted() {
+        let want = "https://huggingface.co/a/b/resolve/main/sub/m.q8_0.gguf";
+        for link in [
+            want,
+            " https://huggingface.co/a/b/blob/main/sub/m.q8_0.gguf?download=true ",
+        ] {
+            let (url, name) = file_link(link).unwrap();
+            assert_eq!((url.as_str(), name.as_str()), (want, "m.q8_0.gguf"));
+        }
+        for link in [
+            "",
+            "huggingface.co/a/b/blob/main/m.gguf",
+            "http://huggingface.co/a/b/blob/main/m.gguf",
+            "https://huggingface.co.evil.example/a/b/blob/main/m.gguf",
+            "https://evil.example/a/b/blob/main/m.gguf",
+            "https://huggingface.co/a/b",
+            "https://huggingface.co/a/b/blob/main/model.safetensors",
+            "https://huggingface.co/a/b/blob/main/..%2Fm.gguf",
+        ] {
+            assert!(file_link(link).is_err(), "{link}");
+        }
+    }
+
+    #[test]
+    fn added_files_are_found_in_the_folder_and_nowhere_else() {
+        let s = store("folder", String::new(), None);
+        assert!(s.custom_files().is_empty());
+        std::fs::create_dir_all(s.dir()).unwrap();
+        for name in [
+            "b.gguf",
+            "a.gguf",
+            "m.gguf",
+            "notes.txt",
+            "c.gguf.part",
+            ".x.gguf",
+        ] {
+            std::fs::write(s.dir().join(name), "12").unwrap();
+        }
+        let names: Vec<String> = s.custom_files().into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["a.gguf", "b.gguf"]);
+        assert_eq!(s.custom_path("a.gguf"), Some(s.dir().join("a.gguf")));
+        for name in ["../a.gguf", "/etc/passwd", "notes.txt", "missing.gguf"] {
+            assert_eq!(s.custom_path(name), None, "{name}");
+        }
+        std::fs::remove_dir_all(s.dir()).unwrap();
     }
 }
