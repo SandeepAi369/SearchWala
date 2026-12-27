@@ -65,10 +65,8 @@ impl Listener {
     }
 
     pub fn push(&mut self, d: &Decoder, pool: &mut Pool, encoded: &[f32]) {
-        for s in &mut self.decoders {
-            d.push(pool, s, encoded);
-        }
-        if let [hindi, english] = &self.decoders[..] {
+        if let [hindi, english] = &mut self.decoders[..] {
+            d.push_pair(pool, hindi, english, encoded);
             self.current = choose(
                 self.current,
                 (hindi.text(), hindi.score()),
@@ -77,6 +75,10 @@ impl Listener {
             let spoke = self.decoders.iter().any(|s| !s.text().is_empty());
             if spoke && self.decoders.iter().all(|s| s.quiet_frames() >= PAUSE) {
                 self.end_sentence();
+            }
+        } else {
+            for s in &mut self.decoders {
+                d.push(pool, s, encoded);
             }
         }
     }

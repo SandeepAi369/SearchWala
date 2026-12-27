@@ -14,7 +14,9 @@
 
 use super::backend::VoiceError;
 use super::gguf::Gguf;
-use super::kernels::{axpy, dot, glu, layer_norm, softmax, swish, QInput, QMat};
+use super::kernels::{
+    add_mul, axpy, dot, glu, layer_norm, pointwise_conv, softmax, swish, QInput, QMat,
+};
 use super::mel::BANDS;
 use super::pool::Pool;
 
@@ -118,6 +120,14 @@ pub struct EncoderState {
     a: Vec<f32>,
     b: Vec<f32>,
     c: Vec<f32>,
+    q: Vec<f32>,
+    k: Vec<f32>,
+    v: Vec<f32>,
+    mixed: Vec<f32>,
+    scores: Vec<f32>,
+    qu: Vec<f32>,
+    qv: Vec<f32>,
+    sub_out: Vec<f32>,
     tmp: QInput,
 }
 
@@ -197,7 +207,18 @@ impl Encoder {
                 bias_v: g.floats(&format!("{p}.attn.pos_bias_v"), d)?,
                 conv_norm: norm("norm_conv")?,
                 gate: mat("conv.pointwise1", 2 * d, d)?,
-                depthwise: g.floats(&format!("{p}.conv.depthwise.weight"), d * kernel)?,
+                depthwise: {
+                    // Transpose from [d][kernel] to [kernel][d] so convolution
+                    // runs contiguous SIMD FMA instead of stride-kernel gathers.
+                    let raw = g.floats(&format!("{p}.conv.depthwise.weight"), d * kernel)?;
+                    let mut tr = vec![0.0; d * kernel];
+                    for ch in 0..d {
+                        for tap in 0..kernel {
+                            tr[tap * d + ch] = raw[ch * kernel + tap];
+                        }
+                    }
+                    tr
+                },
                 depthwise_norm: norm("conv.bn")?,
                 conv_out: mat("conv.pointwise2", d, d)?,
                 ff2: ff("ff2", "norm_ff2")?,
@@ -261,6 +282,14 @@ impl Encoder {
             a: Vec::new(),
             b: Vec::new(),
             c: Vec::new(),
+            q: Vec::new(),
+            k: Vec::new(),
+            v: Vec::new(),
+            mixed: Vec::new(),
+            scores: Vec::new(),
+            qu: Vec::new(),
+            qv: Vec::new(),
+            sub_out: Vec::new(),
             tmp: QInput::default(),
         }
     }
@@ -300,12 +329,26 @@ impl Encoder {
             a,
             b,
             c,
+            q,
+            k,
+            v,
+            mixed,
+            scores,
+            qu,
+            qv,
             tmp,
             ..
         } = s;
         for (layer, state) in self.layers.iter().zip(layers) {
             layer.ff1.add_half(pool, &mut x, a, b, tmp);
-            self.attention(pool, layer, state, &mut x, a, tmp);
+            self.attention(
+                pool,
+                layer,
+                state,
+                &mut x,
+                [a, q, k, v, mixed, scores, qu, qv],
+                tmp,
+            );
             self.convolution(pool, layer, state, &mut x, [a, b, c], tmp);
             layer.ff2.add_half(pool, &mut x, a, b, tmp);
             layer.norm_out.apply(&x, a);
@@ -314,31 +357,34 @@ impl Encoder {
         x
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn attention(
         &self,
         pool: &mut Pool,
         layer: &Layer,
         state: &mut LayerState,
         x: &mut [f32],
-        normed: &mut Vec<f32>,
+        [normed, q, k, v, mixed, scores, qu, qv]: [&mut Vec<f32>; 8],
         tmp: &mut QInput,
     ) {
         let (d, dh) = (self.d, self.d / self.heads);
-        layer.attn_norm.apply(x, normed);
-        let (mut q, mut k, mut v) = (Vec::new(), Vec::new(), Vec::new());
-        layer.q.mul(pool, normed, &mut q, tmp);
-        layer.k.mul(pool, normed, &mut k, tmp);
-        layer.v.mul(pool, normed, &mut v, tmp);
-        state.keys.extend_from_slice(&k);
-        state.values.extend_from_slice(&v);
-
         let frames = x.len() / d;
+        layer.attn_norm.apply(x, normed);
+        tmp.set(normed);
+        layer.q.mul_quantized(pool, tmp, frames, q);
+        layer.k.mul_quantized(pool, tmp, frames, k);
+        layer.v.mul_quantized(pool, tmp, frames, v);
+        state.keys.extend_from_slice(k);
+        state.values.extend_from_slice(v);
+
         let seen = state.keys.len() / d;
         let old = seen - frames;
         let scale = 1.0 / (dh as f32).sqrt();
-        let mut mixed = vec![0.0; x.len()];
-        let mut scores = vec![0.0; seen];
-        let (mut qu, mut qv) = (vec![0.0; dh], vec![0.0; dh]);
+        mixed.clear();
+        mixed.resize(x.len(), 0.0);
+        scores.resize(seen, 0.0);
+        qu.resize(dh, 0.0);
+        qv.resize(dh, 0.0);
         for t in 0..frames {
             for h in 0..self.heads {
                 let head = h * dh..(h + 1) * dh;
@@ -351,16 +397,16 @@ impl Encoder {
                     let row = old + t + self.step - 1 - j;
                     let key = &state.keys[j * d..][head.clone()];
                     let dist = &layer.distance[row * d..][head.clone()];
-                    *s = (dot(&qu, key) + dot(&qv, dist)) * scale;
+                    *s = (dot(qu, key) + dot(qv, dist)) * scale;
                 }
-                softmax(&mut scores);
+                softmax(scores);
                 let out = &mut mixed[t * d..][head.clone()];
                 for (j, &s) in scores.iter().enumerate() {
                     axpy(s, &state.values[j * d..][head.clone()], out);
                 }
             }
         }
-        layer.out.mul(pool, &mixed, normed, tmp);
+        layer.out.mul(pool, mixed, normed, tmp);
         axpy(1.0, normed, x);
 
         let excess = seen.saturating_sub(self.left) * d;
@@ -394,10 +440,7 @@ impl Encoder {
         for (t, out) in a.chunks_exact_mut(d).enumerate() {
             let window = &state.conv[t * d..][..self.kernel * d];
             for (tap, frame) in window.chunks_exact(d).enumerate() {
-                let taps = layer.depthwise.chunks_exact(self.kernel);
-                for ((o, x), w) in out.iter_mut().zip(frame).zip(taps) {
-                    *o += x * w[tap];
-                }
+                add_mul(frame, &layer.depthwise[tap * d..][..d], out);
             }
         }
         layer.depthwise_norm.apply(a, c);
@@ -472,30 +515,19 @@ impl Planes {
     }
 
     /// Mix channels at every position, in parallel over output channels.
-    fn pointwise(&self, pool: &mut Pool, conv: &Conv) -> Planes {
+    fn pointwise(&self, pool: &mut Pool, conv: &Conv, buf: &mut Vec<f32>) -> Planes {
         let size = self.time * self.bands;
-        let parts = pool.threads();
-        let done: Vec<std::sync::Mutex<Vec<f32>>> =
-            (0..parts).map(|_| Default::default()).collect();
-        pool.run(&|p| {
-            let channels = CHANNELS * p / parts..CHANNELS * (p + 1) / parts;
-            let mut out = Vec::with_capacity(channels.len() * size);
-            for ch in channels {
-                let at = out.len();
-                out.resize(at + size, conv.bias[ch]);
-                let w = &conv.weight[ch * CHANNELS..][..CHANNELS];
-                for (w, input) in w.iter().zip(self.data.chunks_exact(size)) {
-                    axpy(*w, input, &mut out[at..]);
-                }
-            }
-            *done[p].lock().unwrap_or_else(|e| e.into_inner()) = out;
-        });
-        let data = done
-            .into_iter()
-            .flat_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
-            .collect();
+        pointwise_conv(
+            pool,
+            &self.data,
+            &conv.weight,
+            &conv.bias,
+            CHANNELS,
+            size,
+            buf,
+        );
         Planes {
-            data,
+            data: std::mem::take(buf),
             time: self.time,
             bands: self.bands,
         }
@@ -517,7 +549,10 @@ impl Subsampling {
         .conv3x3(&self.first)
         .relu();
         for (depthwise, pointwise) in &self.rest {
-            x = x.conv3x3(depthwise).pointwise(pool, pointwise).relu();
+            x = x
+                .conv3x3(depthwise)
+                .pointwise(pool, pointwise, &mut s.sub_out)
+                .relu();
         }
         // [channel][time][band] to [time][channel][band].
         s.a.clear();

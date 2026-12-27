@@ -364,11 +364,12 @@ impl Gguf {
         if n != expected || !cols.is_multiple_of(BLOCK) {
             return Err(bad(format!("{name} is not a {rows} x {cols} matrix")));
         }
+        let native_k = *super::kernels::SIMD != super::kernels::Simd::Portable;
         match kind {
-            Kind::Q5K if cols.is_multiple_of(SUPER) => {
+            Kind::Q5K if native_k && cols.is_multiple_of(SUPER) => {
                 return Ok(QMat::from_q5k(rows, cols, data));
             }
-            Kind::Q4K if cols.is_multiple_of(SUPER) => {
+            Kind::Q4K if native_k && cols.is_multiple_of(SUPER) => {
                 return Ok(QMat::from_q4k(rows, cols, data));
             }
             Kind::Q8_0 => {
@@ -519,6 +520,7 @@ fn rename_nemo(
     Ok(())
 }
 
+#[inline(always)]
 pub(super) fn half(lo: u8, hi: u8) -> f32 {
     let h = u16::from_le_bytes([lo, hi]) as u32;
     let sign = (h & 0x8000) << 16;
@@ -532,6 +534,7 @@ pub(super) fn half(lo: u8, hi: u8) -> f32 {
 }
 
 /// The eight 6-bit (scale, minimum) pairs shared by Q4_K and Q5_K.
+#[inline(always)]
 pub(super) fn scales_and_mins(s: &[u8]) -> [(f32, f32); 8] {
     let mut out = [(0.0, 0.0); 8];
     for i in 0..4 {
