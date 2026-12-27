@@ -8,9 +8,9 @@
 // time, so loading never holds the file and the engine's copy together.
 // ============================================================================
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Mutex;
 
 use super::backend::VoiceError;
 use super::kernels::QMat;
@@ -23,8 +23,8 @@ const SUPER: usize = 256;
 /// Settings, vocabulary and tensor list; about 1 MB in the published files.
 const MAX_HEADER: u64 = 32 << 20;
 
-trait Source: Read + Seek {}
-impl<T: Read + Seek> Source for T {}
+trait Source: Read + Seek + Send {}
+impl<T: Read + Seek + Send> Source for T {}
 
 fn bad(why: impl Into<String>) -> VoiceError {
     VoiceError::ModelInvalid(why.into())
@@ -83,7 +83,8 @@ struct Tensor {
 }
 
 pub struct Gguf {
-    source: RefCell<Box<dyn Source>>,
+    /// Locked only while reading, so tensors can be decoded in parallel.
+    source: Mutex<Box<dyn Source>>,
     size: u64,
     meta: HashMap<String, Value>,
     tensors: HashMap<String, Tensor>,
@@ -160,7 +161,7 @@ impl<'a> Reader<'a> {
 }
 
 impl Gguf {
-    pub fn open(mut source: impl Read + Seek + 'static) -> Result<Self, VoiceError> {
+    pub fn open(mut source: impl Read + Seek + Send + 'static) -> Result<Self, VoiceError> {
         let io = |e: std::io::Error| bad(e.to_string());
         let size = source.seek(SeekFrom::End(0)).map_err(io)?;
         source.rewind().map_err(io)?;
@@ -216,7 +217,7 @@ impl Gguf {
             meta,
             tensors,
             data_start,
-            source: RefCell::new(Box::new(source)),
+            source: Mutex::new(Box::new(source)),
             size,
         })
     }
@@ -282,7 +283,7 @@ impl Gguf {
             return Err(overflow());
         }
         let mut data = vec![0; len];
-        let mut source = self.source.borrow_mut();
+        let mut source = self.source.lock().unwrap_or_else(|e| e.into_inner());
         source
             .seek(SeekFrom::Start(start as u64))
             .and_then(|_| source.read_exact(&mut data))

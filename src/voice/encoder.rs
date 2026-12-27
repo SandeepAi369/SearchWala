@@ -134,7 +134,7 @@ fn sinusoid(distance: f64, d: usize) -> Vec<f32> {
 impl Encoder {
     /// `lookahead` is how many 80 ms frames past the current one a step may
     /// hear. The model was trained for 0, 1, 3, 6 and 13.
-    pub fn load(g: &Gguf, lookahead: usize, pool: &mut Pool) -> Result<Self, VoiceError> {
+    pub fn load(g: &Gguf, lookahead: usize, threads: usize) -> Result<Self, VoiceError> {
         let get = |k: &str| g.usize(&format!("stt.parakeet.encoder.{k}"));
         let (d, d_ff) = (get("d_model")?, get("d_ff")?);
         let (heads, left, kernel) = (
@@ -158,8 +158,7 @@ impl Encoder {
             .flat_map(|r| sinusoid(r as f64 - (step - 1) as f64, d))
             .collect();
 
-        let mut layers = Vec::new();
-        for i in 0..get("n_layers")? {
+        let layer = |i: usize| {
             let p = format!("enc.blocks.{i}");
             let mat = |n: &str, r, c| g.matrix(&format!("{p}.{n}.weight"), r, c);
             let norm = |n: &str| Norm::load(g, &format!("{p}.{n}"), d);
@@ -172,12 +171,12 @@ impl Encoder {
             };
             let mut distance = Vec::new();
             mat("attn.linear_pos", d, d)?.mul(
-                pool,
+                &mut Pool::new(1),
                 &encodings,
                 &mut distance,
                 &mut QInput::default(),
             );
-            layers.push(Layer {
+            Ok::<_, VoiceError>(Layer {
                 ff1: ff("ff1", "norm_ff1")?,
                 attn_norm: norm("norm_attn")?,
                 q: mat("attn.linear_q", d, d)?,
@@ -194,7 +193,24 @@ impl Encoder {
                 conv_out: mat("conv.pointwise2", d, d)?,
                 ff2: ff("ff2", "norm_ff2")?,
                 norm_out: norm("norm_out")?,
-            });
+            })
+        };
+        // Decoding the weights takes seconds on one thread, and the first
+        // recording is waiting for it.
+        let count = get("n_layers")?;
+        let parts: Vec<Result<Vec<Layer>, VoiceError>> = std::thread::scope(|s| {
+            let (layer, threads) = (&layer, threads.max(1));
+            let jobs: Vec<_> = (0..threads)
+                .map(|t| count * t / threads..count * (t + 1) / threads)
+                .map(|range| s.spawn(move || range.map(layer).collect()))
+                .collect();
+            jobs.into_iter()
+                .map(|j| j.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        });
+        let mut layers = Vec::with_capacity(count);
+        for part in parts {
+            layers.extend(part?);
         }
 
         let conv = |i: usize, weights: usize| {

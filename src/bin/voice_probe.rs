@@ -5,7 +5,8 @@
 //   cargo run --release --bin voice_probe -- MODEL.gguf hi-IN --tsv list.tsv --dir wavs
 //
 // The list has tab-separated columns: id, file name, expected text.
-// Options: --clips N, --threads N, --lookahead 0|1|3|6|13, --show
+// Options: --clips N, --threads N, --lookahead 0|1|3|6|13, --volume PERCENT,
+// --show
 use searchwala::voice::engine::{default_threads, Engine, DEFAULT_LOOKAHEAD};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -75,6 +76,7 @@ fn main() {
     let mut plain = Vec::new();
     let (mut tsv, mut dir, mut clips) = (None, PathBuf::new(), usize::MAX);
     let (mut threads, mut lookahead, mut show) = (default_threads(), DEFAULT_LOOKAHEAD, false);
+    let mut volume = 1.0;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().unwrap_or_else(|| fail("missing option value"));
@@ -85,6 +87,7 @@ fn main() {
             "--clips" => clips = number(value()),
             "--threads" => threads = number(value()),
             "--lookahead" => lookahead = number(value()),
+            "--volume" => volume = number(value()) as f32 / 100.0,
             "--show" => show = true,
             _ => plain.push(a),
         }
@@ -115,7 +118,8 @@ fn main() {
     let (mut errors, mut total, mut audio, mut busy) = (0, 0, 0.0, 0.0);
     let (mut steps, mut finals) = (Vec::new(), Vec::new());
     for (path, want) in &list {
-        let samples = read_wav(path);
+        let mut samples = read_wav(path);
+        samples.iter_mut().for_each(|s| *s *= volume);
         let mut rec = engine
             .record(&language, threads)
             .unwrap_or_else(|e| fail(&e.to_string()));

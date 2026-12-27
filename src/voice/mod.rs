@@ -6,10 +6,13 @@ pub mod backend;
 mod decoder;
 mod encoder;
 pub mod engine;
+mod gain;
 mod gguf;
+pub mod http;
 mod kernels;
 pub mod local;
 mod mel;
+pub mod model;
 mod pool;
 
 pub use kernels::SIMD;

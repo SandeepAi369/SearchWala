@@ -38,6 +38,12 @@ pub enum BackendStatus {
     /// The model file is not on disk yet.
     NeedsDownload {
         bytes: u64,
+        /// Why the last download failed.
+        error: Option<String>,
+    },
+    Downloading {
+        done: u64,
+        bytes: u64,
     },
     /// No API key was supplied.
     NeedsKey,
@@ -92,31 +98,46 @@ pub struct SessionConfig {
     pub cloud: Option<CloudConfig>,
 }
 
-/// Everything a backend can tell the page. Transcripts carry the whole
-/// dictated text rather than a delta, so a lost or repeated event cannot
-/// corrupt the box.
+/// The whole dictated text so far, not a delta, so a lost or repeated update
+/// cannot corrupt the box.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Transcript {
+    /// Will not change any more.
+    pub committed: String,
+    /// May still be revised; shown dimmed.
+    pub tail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndReason {
+    /// The user stopped.
+    Stopped,
+    /// No new words for a while.
+    Silence,
+    /// The longest allowed recording was reached.
+    Limit,
+}
+
+/// Everything the page can be told during a recording.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VoiceEvent {
     Ready,
-    Transcript {
-        /// Will not change any more.
-        committed: String,
-        /// May still be revised; shown dimmed.
-        tail: String,
-    },
-    Final {
-        text: String,
-    },
-    Error {
-        code: &'static str,
-        message: String,
-    },
+    Transcript(Transcript),
+    Final { text: String, reason: EndReason },
+    Error { code: &'static str, message: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VoiceError {
     UnsupportedLanguage(String),
+    /// The requested backend cannot be used through the server.
+    BackendUnavailable,
+    /// Another recording is running.
+    Busy,
+    /// The page sent something unexpected.
+    Protocol,
     ModelMissing,
     ModelInvalid(String),
     KeyMissing,
@@ -130,6 +151,9 @@ impl VoiceError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::UnsupportedLanguage(_) => "unsupported_language",
+            Self::BackendUnavailable => "backend_unavailable",
+            Self::Busy => "busy",
+            Self::Protocol => "protocol",
             Self::ModelMissing => "model_missing",
             Self::ModelInvalid(_) => "model_invalid",
             Self::KeyMissing => "key_missing",
@@ -143,6 +167,9 @@ impl std::fmt::Display for VoiceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsupportedLanguage(l) => write!(f, "the language {l} is not supported"),
+            Self::BackendUnavailable => f.write_str("this voice option is not available"),
+            Self::Busy => f.write_str("voice typing is already in use, perhaps in another tab"),
+            Self::Protocol => f.write_str("the page sent an unexpected voice message"),
             Self::ModelMissing => f.write_str("the speech model has not been downloaded"),
             Self::ModelInvalid(why) => write!(f, "the speech model cannot be used: {why}"),
             Self::KeyMissing => f.write_str("this provider needs an API key"),
@@ -175,9 +202,9 @@ pub trait SpeechBackend: Send + Sync {
 #[async_trait]
 pub trait SpeechSession: Send {
     /// Feed audio of any length. `None` means there is nothing new to show.
-    async fn push(&mut self, samples: &[f32]) -> Result<Option<VoiceEvent>, VoiceError>;
+    async fn push(&mut self, samples: &[f32]) -> Result<Option<Transcript>, VoiceError>;
     /// The user stopped speaking: flush and return the final text.
-    async fn finish(self: Box<Self>) -> Result<VoiceEvent, VoiceError>;
+    async fn finish(self: Box<Self>) -> Result<String, VoiceError>;
 }
 
 #[cfg(test)]
@@ -188,11 +215,18 @@ mod tests {
     fn events_have_the_wire_shape_the_page_expects() {
         let json = |e: VoiceEvent| serde_json::to_value(e).unwrap();
         assert_eq!(
-            json(VoiceEvent::Transcript {
+            json(VoiceEvent::Transcript(Transcript {
                 committed: "नमस्ते".into(),
                 tail: " wor".into()
-            }),
+            })),
             serde_json::json!({"type":"transcript","committed":"नमस्ते","tail":" wor"})
+        );
+        assert_eq!(
+            json(VoiceEvent::Final {
+                text: "hi".into(),
+                reason: EndReason::Silence
+            }),
+            serde_json::json!({"type":"final","text":"hi","reason":"silence"})
         );
         assert_eq!(
             json(VoiceError::ModelMissing.into()),

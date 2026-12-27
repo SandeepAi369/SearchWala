@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::backend::{VoiceError, SAMPLE_RATE};
 use super::decoder::{Decoder, DecoderState};
 use super::encoder::{Encoder, EncoderState};
+use super::gain::Gain;
 use super::gguf::Gguf;
 use super::mel::{MelStream, MelTables, BANDS};
 use super::pool::Pool;
@@ -21,6 +22,9 @@ pub const DEFAULT_LOOKAHEAD: usize = 3;
 
 /// More threads than this gain little; memory bandwidth is the limit.
 const MAX_THREADS: usize = 4;
+
+/// Loading alternates reading and decoding, so it can use more threads.
+const LOAD_THREADS: usize = 8;
 
 pub fn default_threads() -> usize {
     let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
@@ -41,7 +45,7 @@ impl Engine {
             _ => VoiceError::ModelInvalid(e.to_string()),
         })?;
         let g = Gguf::open(file)?;
-        let encoder = Encoder::load(&g, lookahead, &mut Pool::new(default_threads()))?;
+        let encoder = Encoder::load(&g, lookahead, LOAD_THREADS)?;
         Ok(Arc::new(Self {
             mel: MelTables::default(),
             decoder: Decoder::load(&g, encoder.width())?,
@@ -61,6 +65,7 @@ impl Engine {
             engine: self.clone(),
             decoder: self.decoder.start(&mut pool, language)?,
             encoder: self.encoder.start(),
+            gain: Gain::default(),
             mel: MelStream::default(),
             pending: Vec::new(),
             pool,
@@ -71,6 +76,7 @@ impl Engine {
 pub struct Recording {
     engine: Arc<Engine>,
     pool: Pool,
+    gain: Gain,
     mel: MelStream,
     /// Mel frames waiting for a full step.
     pending: Vec<f32>,
@@ -83,7 +89,9 @@ impl Recording {
     /// the text can only have changed if that is not zero.
     pub fn push(&mut self, samples: &[f32]) -> usize {
         let e = self.engine.clone();
-        self.mel.push(&e.mel, samples, &mut self.pending);
+        let mut leveled = Vec::with_capacity(samples.len() + 160);
+        self.gain.push(samples, &mut leveled);
+        self.mel.push(&e.mel, &leveled, &mut self.pending);
         let mut steps = 0;
         loop {
             let need = e.encoder.mel_frames_needed(&self.encoder) * BANDS;

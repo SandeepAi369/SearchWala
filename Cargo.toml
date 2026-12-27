@@ -51,7 +51,7 @@ required-features = ["dev-bins"]
 tokio = { version = "1", features = ["full"] }
 
 # HTTP server
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 tower-http = { version = "0.7", features = ["cors", "catch-panic", "limit"] }
 
 # Unified HTTP & BoringSSL TLS impersonation client (replaces dual reqwest + wreq-util stack)
@@ -121,7 +121,13 @@ moka = { version = "0.12", features = ["future"] }
 # Futures utilities (join_all for concurrent engine queries)
 futures = "0.3"
 tokio-stream = "0.1.18"
+# Checksum of the downloaded speech model
+sha2 = "0.11"
 rusqlite = { version = "0.41.0", features = ["bundled"] }
+
+[dev-dependencies]
+# WebSocket client for the voice endpoint tests; axum already depends on it.
+tokio-tungstenite = "0.29"
 
 [profile.release]
 opt-level = 3

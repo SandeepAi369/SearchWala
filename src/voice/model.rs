@@ -1,0 +1,408 @@
+// ============================================================================
+// SearchWala — Voice typing: the speech model file
+//
+// Fetched once, on request, from a pinned revision. The file gets its real
+// name only after its SHA-256 matches, so a file with that name is always
+// complete. An interrupted download continues where it stopped.
+// ============================================================================
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use futures::StreamExt;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
+use tokio::task::{spawn_blocking, AbortHandle};
+
+use super::backend::BackendStatus;
+
+pub struct ModelFile {
+    pub name: &'static str,
+    pub url: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+impl ModelFile {
+    /// Nemotron 3.5 ASR Streaming 0.6B by NVIDIA (OpenMDW-1.1), 5-bit GGUF.
+    /// Same Hindi accuracy as the 8-bit file in our tests, 191 MB smaller.
+    pub fn nemotron_q5() -> Self {
+        Self {
+            name: "nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf",
+            url: "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd/nemotron-3.5-asr-streaming-0.6b-Q5_K_M.gguf".into(),
+            bytes: 559_647_200,
+            sha256: "86429e8c4f7fdcf9b3312269ad1ca6669478ba7805331c4aea7a2e33e9910d65".into(),
+        }
+    }
+}
+
+/// Tries in a row that bring no new data before giving up.
+const MAX_IDLE_TRIES: u32 = 4;
+/// A connection that sends nothing for this long is dropped and retried.
+const STALL: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+enum Job {
+    #[default]
+    Idle,
+    Running(AbortHandle),
+    Failed(String),
+}
+
+pub struct ModelStore {
+    file: ModelFile,
+    dir: PathBuf,
+    job: Mutex<Job>,
+    done: AtomicU64,
+}
+
+enum Failure {
+    /// Worth another try from where it stopped.
+    Connection(String),
+    Fatal(String),
+}
+
+fn disk(e: std::io::Error) -> Failure {
+    Failure::Fatal(format!("could not write the model file: {e}"))
+}
+
+impl ModelStore {
+    pub fn new(file: ModelFile, dir: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            file,
+            dir,
+            job: Mutex::default(),
+            done: AtomicU64::new(0),
+        })
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(self.file.name)
+    }
+
+    fn part(&self) -> PathBuf {
+        self.dir.join(format!("{}.part", self.file.name))
+    }
+
+    pub fn is_ready(&self) -> bool {
+        std::fs::metadata(self.path()).is_ok_and(|m| m.is_file() && m.len() == self.file.bytes)
+    }
+
+    fn job(&self) -> MutexGuard<'_, Job> {
+        self.job.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn status(&self) -> BackendStatus {
+        if self.is_ready() {
+            return BackendStatus::Ready;
+        }
+        let bytes = self.file.bytes;
+        match &*self.job() {
+            Job::Running(_) => BackendStatus::Downloading {
+                done: self.done.load(Ordering::Relaxed),
+                bytes,
+            },
+            Job::Idle => BackendStatus::NeedsDownload { bytes, error: None },
+            Job::Failed(e) => BackendStatus::NeedsDownload {
+                bytes,
+                error: Some(e.clone()),
+            },
+        }
+    }
+
+    /// Start or continue the download. Does nothing if it is running or done.
+    pub fn download(self: &Arc<Self>) {
+        let mut job = self.job();
+        if matches!(*job, Job::Running(_)) || self.is_ready() {
+            return;
+        }
+        self.done.store(0, Ordering::Relaxed);
+        let store = self.clone();
+        // The task needs `job` to report, so it cannot finish before the
+        // handle is stored below.
+        let task = tokio::spawn(async move {
+            let result = store.fetch_with_retries().await;
+            *store.job() = match result {
+                Ok(()) => {
+                    tracing::info!("voice: speech model downloaded and verified");
+                    Job::Idle
+                }
+                Err(e) => {
+                    tracing::warn!("voice: model download failed: {e}");
+                    Job::Failed(e)
+                }
+            };
+        });
+        *job = Job::Running(task.abort_handle());
+    }
+
+    /// Stop the download; what has arrived is kept for the next try.
+    pub fn cancel(&self) {
+        let mut job = self.job();
+        if let Job::Running(task) = &*job {
+            task.abort();
+        }
+        *job = Job::Idle;
+    }
+
+    /// Delete the model and any partial download.
+    pub fn remove(&self) -> std::io::Result<()> {
+        self.cancel();
+        for p in [self.path(), self.part()] {
+            match std::fs::remove_file(p) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn fetch_with_retries(&self) -> Result<(), String> {
+        let mut idle_tries = 0;
+        loop {
+            let before = self.done.load(Ordering::Relaxed);
+            match self.fetch().await {
+                Ok(()) => return Ok(()),
+                Err(Failure::Fatal(e)) => return Err(e),
+                Err(Failure::Connection(e)) => {
+                    let moved = self.done.load(Ordering::Relaxed) > before;
+                    idle_tries = if moved { 1 } else { idle_tries + 1 };
+                    if idle_tries >= MAX_IDLE_TRIES {
+                        return Err(e);
+                    }
+                    tracing::info!("voice: download interrupted, continuing: {e}");
+                    tokio::time::sleep(Duration::from_secs(1 << idle_tries)).await;
+                }
+            }
+        }
+    }
+
+    async fn fetch(&self) -> Result<(), Failure> {
+        std::fs::create_dir_all(&self.dir).map_err(disk)?;
+        let part = std::fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(self.part())
+            .map_err(disk)?;
+        // Two servers writing one file would only find out at the checksum.
+        part.try_lock().map_err(|_| {
+            Failure::Fatal("another SearchWala is already downloading the model".into())
+        })?;
+
+        let (mut part, mut hash, mut have) = {
+            let limit = self.file.bytes;
+            let resumed = spawn_blocking(move || {
+                let (mut hash, mut have) = (Sha256::new(), 0);
+                let mut buf = vec![0; 1 << 20];
+                loop {
+                    let n = (&part).read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buf[..n]);
+                    have += n as u64;
+                }
+                if have > limit {
+                    part.set_len(0)?;
+                    (hash, have) = (Sha256::new(), 0);
+                }
+                Ok((part, hash, have))
+            });
+            let (f, h, n) = resumed
+                .await
+                .map_err(|e| Failure::Fatal(e.to_string()))?
+                .map_err(disk)?;
+            (tokio::fs::File::from_std(f), h, n)
+        };
+        self.done.store(have, Ordering::Relaxed);
+
+        if have < self.file.bytes {
+            let failed = |e: wreq::Error| Failure::Connection(format!("download failed: {e}"));
+            let mut request = client()?.get(&self.file.url);
+            if have > 0 {
+                request = request.header("Range", format!("bytes={have}-"));
+            }
+            let response = request.send().await.map_err(failed)?;
+            match response.status().as_u16() {
+                206 => {}
+                200 if have == 0 => {}
+                200 => {
+                    // The server ignored the range and sent everything.
+                    part.set_len(0).await.map_err(disk)?;
+                    (hash, have) = (Sha256::new(), 0);
+                }
+                code @ (408 | 429 | 500..=599) => {
+                    return Err(Failure::Connection(format!(
+                        "the download server answered {code}"
+                    )))
+                }
+                code => {
+                    return Err(Failure::Fatal(format!(
+                        "the download server answered {code}"
+                    )))
+                }
+            }
+            let mut body = response.bytes_stream();
+            while let Some(chunk) = body.next().await {
+                let chunk = chunk.map_err(failed)?;
+                have += chunk.len() as u64;
+                if have > self.file.bytes {
+                    break;
+                }
+                part.write_all(&chunk).await.map_err(disk)?;
+                hash.update(&chunk);
+                self.done.store(have, Ordering::Relaxed);
+            }
+            part.flush().await.map_err(disk)?;
+            if have < self.file.bytes {
+                return Err(Failure::Connection("the connection was cut".into()));
+            }
+        }
+
+        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if have != self.file.bytes || got != self.file.sha256 {
+            drop(part);
+            std::fs::remove_file(self.part()).map_err(disk)?;
+            return Err(Failure::Fatal(
+                "the downloaded file did not match its checksum and was deleted".into(),
+            ));
+        }
+        part.sync_all().await.map_err(disk)?;
+        drop(part);
+        std::fs::rename(self.part(), self.path()).map_err(disk)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+fn client() -> Result<wreq::Client, Failure> {
+    wreq::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(STALL)
+        // The host redirects to its storage servers; the checksum decides
+        // whether what comes back is accepted.
+        .redirect(wreq::redirect::Policy::limited(5))
+        .https_only(!cfg!(test))
+        .build()
+        .map_err(|e| Failure::Fatal(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, StatusCode};
+    use std::sync::atomic::AtomicUsize;
+
+    fn body() -> Vec<u8> {
+        (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    /// Serves `body()`; the first `cuts` answers stop after 100 kB.
+    async fn server(cuts: usize, ranges: bool) -> (String, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let app = axum::Router::new().route(
+            "/m",
+            axum::routing::get(move |h: HeaderMap| {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let all = body();
+                    let from = h
+                        .get("range")
+                        .filter(|_| ranges)
+                        .and_then(|v| v.to_str().ok()?.strip_prefix("bytes=")?.strip_suffix('-'))
+                        .and_then(|v| v.parse::<usize>().ok());
+                    let code = from.map_or(StatusCode::OK, |_| StatusCode::PARTIAL_CONTENT);
+                    let from = from.unwrap_or(0);
+                    let to = if n < cuts { from + 100_000 } else { all.len() };
+                    (code, all[from..to.min(all.len())].to_vec())
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/m", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        (url, hits)
+    }
+
+    fn store(name: &str, url: String, sha256: Option<&str>) -> Arc<ModelStore> {
+        let dir = std::env::temp_dir().join(format!("sw-voice-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let hash: String = Sha256::digest(body())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let file = ModelFile {
+            name: "m.gguf",
+            url,
+            bytes: body().len() as u64,
+            sha256: sha256.map_or(hash, str::to_string),
+        };
+        ModelStore::new(file, dir)
+    }
+
+    async fn settle(s: &Arc<ModelStore>) -> BackendStatus {
+        s.download();
+        for _ in 0..400 {
+            match s.status() {
+                BackendStatus::Downloading { .. } => {}
+                done => return done,
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the download never finished");
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_download_continues_and_is_verified() {
+        for (name, ranges) in [("ranges", true), ("noranges", false)] {
+            let (url, hits) = server(1, ranges).await;
+            let s = store(name, url, None);
+            assert_eq!(settle(&s).await, BackendStatus::Ready);
+            assert_eq!(std::fs::read(s.path()).unwrap(), body());
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            assert!(!s.part().exists());
+            s.remove().unwrap();
+            assert!(!s.is_ready());
+            std::fs::remove_dir_all(s.dir()).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_wrong_checksum_leaves_nothing_behind() {
+        let (url, _) = server(0, true).await;
+        let s = store("checksum", url, Some("00"));
+        let BackendStatus::NeedsDownload { error: Some(e), .. } = settle(&s).await else {
+            panic!("a bad file must not be accepted");
+        };
+        assert!(e.contains("checksum"), "{e}");
+        assert!(!s.path().exists() && !s.part().exists());
+        std::fs::remove_dir_all(s.dir()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_missing_file_fails_at_once() {
+        let (url, _) = server(0, true).await;
+        let s = store("missing", format!("{url}/nope"), None);
+        let BackendStatus::NeedsDownload { error: Some(e), .. } = settle(&s).await else {
+            panic!("expected an error");
+        };
+        assert!(e.contains("404"), "{e}");
+        std::fs::remove_dir_all(s.dir()).unwrap();
+    }
+
+    #[test]
+    fn the_pinned_file_names_an_exact_revision() {
+        let f = ModelFile::nemotron_q5();
+        assert_eq!(f.sha256.len(), 64);
+        let revision = f.url.split('/').nth(6).unwrap();
+        assert!(revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(f.url.ends_with(f.name));
+    }
+}

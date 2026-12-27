@@ -664,6 +664,25 @@ async fn models_handler(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct ImproveRequest {
+    query: String,
+    llm: LlmConfig,
+}
+
+/// POST /api/improve — clean up a dictated or hastily typed question with the
+/// user's own AI model. Returns text for the user to review; never searches.
+async fn improve_handler(
+    Json(body): Json<ImproveRequest>,
+) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
+    let failed = |code, e: String| (code, Json(serde_json::json!({ "error": e })));
+    let llm = llm::prepare_config(body.llm).map_err(|e| failed(StatusCode::BAD_REQUEST, e))?;
+    match copilot::polish_query(&body.query, llm).await {
+        Ok(query) => Ok(Json(serde_json::json!({ "query": query }))),
+        Err(e) => Err(failed(StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
 /// GET /health/engines — per-engine liveness, the metric v7.0 lacked.
 ///
 /// `zero_results` is the important one: HTTP 200 with nothing parsed means our
@@ -726,6 +745,8 @@ async fn about_handler() -> impl IntoResponse {
             "POST /search/stream": "SSE streaming",
             "POST /mcp": "Model Context Protocol (Streamable HTTP)",
             "POST /api/models": "Dynamic model fetcher",
+            "POST /api/improve": "Clean up a dictated question with your AI model",
+            "GET /api/voice": "Voice typing WebSocket (this machine's page only)",
             "GET /api/chats": "Saved conversations (this machine's page only)",
             "GET /api/chats/{id}": "One conversation with every turn",
             "DELETE /api/chats/{id}": "Delete a conversation",
@@ -1224,9 +1245,19 @@ fn build_app_router(
                 .delete(chat_delete_handler),
         )
         .route("/api/tts", get(tts_handler))
+        .route("/api/improve", post(improve_handler))
         .route("/health/engines", get(engine_health_handler))
         .route("/health/cache", get(cache_stats_handler))
         .with_state(state);
+
+    let speech_model = voice::model::ModelStore::new(
+        voice::model::ModelFile::nemotron_q5(),
+        chats::ChatStore::data_dir().join("models"),
+    );
+    app = app.merge(voice::http::routes(voice::http::Voice::new(
+        speech_model,
+        from_own_page,
+    )));
 
     if let Some(mcp_srv) = mcp_server {
         app = app.merge(mcp::http::mcp_routes(mcp_srv, bind_host));
