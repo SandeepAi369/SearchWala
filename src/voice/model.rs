@@ -47,13 +47,14 @@ impl ModelFile {
         let (url, name) = file_link(link)?;
         let failed = |e: wreq::Error| format!("Hugging Face could not be reached: {e}");
         let client = |redirects| {
-            wreq::Client::builder()
+            let b = wreq::Client::builder()
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(60))
                 .redirect(redirects)
-                .https_only(true)
-                .build()
-                .map_err(failed)
+                .https_only(true);
+            #[cfg(not(test))]
+            let b = b.dns_resolver(Arc::new(crate::ssrf::PublicOnlyResolver));
+            b.build().map_err(failed)
         };
         // The answer describing the file is itself a redirect to storage.
         let head = client(wreq::redirect::Policy::none())?
@@ -74,7 +75,7 @@ impl ModelFile {
         if bytes > MAX_CUSTOM {
             return Err("the file is larger than 3 GB".into());
         }
-        let start = client(wreq::redirect::Policy::limited(5))?
+        let start = client(crate::ssrf::scrape_redirect_policy(5))?
             .get(&url)
             .header("Range", format!("bytes=0-{}", HEADER.min(bytes) - 1))
             .send()
@@ -83,8 +84,16 @@ impl ModelFile {
         if start.status().as_u16() != 206 {
             return Err(format!("the download server answered {}", start.status()));
         }
-        let start = start.bytes().await.map_err(failed)?;
-        let model = Gguf::open(std::io::Cursor::new(start.to_vec()));
+        let mut head_bytes = Vec::new();
+        let mut stream = start.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(failed)?;
+            if head_bytes.len() as u64 + chunk.len() as u64 > HEADER {
+                return Err("the download server sent more than requested".into());
+            }
+            head_bytes.extend_from_slice(&chunk);
+        }
+        let model = Gguf::open(std::io::Cursor::new(head_bytes));
         if !model.is_ok_and(|g| g.is_speech_model()) {
             return Err(NOT_NEMOTRON.into());
         }
@@ -414,15 +423,20 @@ impl ModelStore {
 }
 
 fn client() -> Result<wreq::Client, Failure> {
-    wreq::Client::builder()
+    let b = wreq::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(STALL)
         // The host redirects to its storage servers; the checksum decides
         // whether what comes back is accepted.
-        .redirect(wreq::redirect::Policy::limited(5))
-        .https_only(!cfg!(test))
-        .build()
-        .map_err(|e| Failure::Fatal(e.to_string()))
+        .redirect(if cfg!(test) {
+            wreq::redirect::Policy::limited(5)
+        } else {
+            crate::ssrf::scrape_redirect_policy(5)
+        })
+        .https_only(!cfg!(test));
+    #[cfg(not(test))]
+    let b = b.dns_resolver(Arc::new(crate::ssrf::PublicOnlyResolver));
+    b.build().map_err(|e| Failure::Fatal(e.to_string()))
 }
 
 #[cfg(test)]

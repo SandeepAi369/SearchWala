@@ -7,10 +7,11 @@
 // grows to show words while speaking, and once more when it ends.
 // ============================================================================
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::StreamExt;
 
 use super::backend::{
     BackendKind, BackendStatus, CustomConfig, SessionConfig, SpeechBackend, SpeechSession,
@@ -27,6 +28,8 @@ const REFRESH: usize = SAMPLE_RATE * 2;
 const LONGEST: usize = SAMPLE_RATE * 28;
 /// Kept from before the first word, so its beginning is not cut off.
 const LEAD: usize = SAMPLE_RATE / 2;
+/// Largest JSON response accepted from a custom speech service.
+const MAX_RESPONSE_BYTES: usize = 1_048_576;
 
 pub struct CustomBackend {
     /// Whether addresses on this machine and network may be used.
@@ -59,6 +62,7 @@ impl SpeechBackend for CustomBackend {
                 .filter(|l| l != "auto")
                 .and_then(|l| l.split('-').next().map(str::to_lowercase)),
             config: custom,
+            allow_local: self.allow_local,
             gain: Gain::default(),
             sentence: Vec::new(),
             sent: 0,
@@ -71,6 +75,7 @@ struct CustomSession {
     url: String,
     language: Option<String>,
     config: CustomConfig,
+    allow_local: bool,
     gain: Gain,
     /// Sound of the current sentence, and how much of it was sent already.
     sentence: Vec<f32>,
@@ -78,12 +83,16 @@ struct CustomSession {
     now: Transcript,
 }
 
-fn client() -> &'static wreq::Client {
-    static CLIENT: OnceLock<wreq::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
+fn client(allow_local: bool) -> &'static wreq::Client {
+    static PUBLIC: OnceLock<wreq::Client> = OnceLock::new();
+    static LOCAL: OnceLock<wreq::Client> = OnceLock::new();
+    let slot = if allow_local { &LOCAL } else { &PUBLIC };
+    slot.get_or_init(|| {
         wreq::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(40))
+            // Guard against DNS rebinding and always block cloud metadata IPs.
+            .dns_resolver(Arc::new(ssrf::FilteredResolver { allow_local }))
             // The address was checked; a redirect could lead anywhere.
             .redirect(wreq::redirect::Policy::none())
             .build()
@@ -149,11 +158,20 @@ impl CustomSession {
         if let Some(l) = &self.language {
             fields.push(("language", l));
         }
-        let mut request = client().post(&self.url).header(
+        let mut request = client(self.allow_local).post(&self.url).header(
             "Content-Type",
             format!("multipart/form-data; boundary={boundary}"),
         );
-        let key = self.config.api_key.as_ref().map_or("", |k| k.expose());
+        let key = self
+            .config
+            .api_key
+            .as_ref()
+            .map_or("", |k| k.expose().trim());
+        if key.chars().any(char::is_control) {
+            return Err(VoiceError::Provider(
+                "the API key contains invalid characters".into(),
+            ));
+        }
         if !key.is_empty() {
             request = request.header("Authorization", format!("Bearer {key}"));
         }
@@ -165,7 +183,18 @@ impl CustomSession {
             .await
             .map_err(failed)?;
         let status = response.status();
-        let body = response.text().await.map_err(failed)?;
+        let mut raw = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(failed)?;
+            if raw.len() + chunk.len() > MAX_RESPONSE_BYTES {
+                return Err(VoiceError::Provider(
+                    "the speech service sent too much data".into(),
+                ));
+            }
+            raw.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&raw);
         let json: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
         if !status.is_success() {
             let error = &json["error"];
@@ -373,5 +402,33 @@ mod tests {
         let meta = "http://169.254.169.254/v1";
         let backend = CustomBackend { allow_local: true };
         assert!(backend.open(config(meta, "", true)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn control_chars_in_key_and_oversized_responses_are_rejected() {
+        let app = Router::new().route(
+            "/v1/audio/transcriptions",
+            post(|| async { "x".repeat(MAX_RESPONSE_BYTES + 16) }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+
+        let backend = CustomBackend { allow_local: true };
+        let mut s = backend
+            .open(config(&url, "secret\r\nX-Injected: 1", false))
+            .await
+            .unwrap();
+        s.push(&sound(1.0, true)).await.unwrap();
+        let e = s.finish().await.unwrap_err().to_string();
+        assert!(
+            e.contains("invalid characters") && !e.contains("secret"),
+            "{e}"
+        );
+
+        let mut s = backend.open(config(&url, "", false)).await.unwrap();
+        s.push(&sound(1.0, true)).await.unwrap();
+        let e = s.finish().await.unwrap_err().to_string();
+        assert!(e.contains("too much data"), "{e}");
     }
 }

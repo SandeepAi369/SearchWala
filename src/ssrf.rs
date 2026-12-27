@@ -188,6 +188,30 @@ pub fn scrape_url_allowed(u: &Url) -> bool {
     }
 }
 
+/// DNS resolver that filters resolved IPs via [`is_ip_allowed_with`], guarding
+/// against DNS rebinding to private or cloud-metadata addresses.
+pub struct FilteredResolver {
+    pub allow_local: bool,
+}
+
+impl wreq::dns::Resolve for FilteredResolver {
+    fn resolve(&self, name: wreq::dns::Name) -> wreq::dns::Resolving {
+        let allow_local = self.allow_local;
+        Box::pin(async move {
+            let host = name.as_str().to_string();
+            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .filter(|a| is_ip_allowed_with(a.ip(), allow_local))
+                .collect();
+            if addrs.is_empty() {
+                let kind = if allow_local { "allowed" } else { "public" };
+                return Err(format!("{host}: no {kind} address").into());
+            }
+            Ok(Box::new(addrs.into_iter()) as wreq::dns::Addrs)
+        })
+    }
+}
+
 /// DNS resolver that drops private, loopback, link-local and metadata
 /// addresses, so a public hostname that resolves (or rebinds) to one cannot
 /// be reached.
@@ -195,17 +219,7 @@ pub struct PublicOnlyResolver;
 
 impl wreq::dns::Resolve for PublicOnlyResolver {
     fn resolve(&self, name: wreq::dns::Name) -> wreq::dns::Resolving {
-        Box::pin(async move {
-            let host = name.as_str().to_string();
-            let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .filter(|a| is_ip_allowed_with(a.ip(), false))
-                .collect();
-            if addrs.is_empty() {
-                return Err(format!("{host}: no public address").into());
-            }
-            Ok(Box::new(addrs.into_iter()) as wreq::dns::Addrs)
-        })
+        FilteredResolver { allow_local: false }.resolve(name)
     }
 }
 
@@ -421,6 +435,20 @@ mod tests {
         assert!(
             error_chain_contains(&err, "no public address"),
             "unexpected error for localhost: {err:?}"
+        );
+
+        let filtered = wreq::Client::builder()
+            .dns_resolver(std::sync::Arc::new(FilteredResolver { allow_local: false }))
+            .build()
+            .expect("wreq filtered SSRF client");
+        let err = filtered
+            .get("http://localhost:80/")
+            .send()
+            .await
+            .expect_err("FilteredResolver(allow_local=false) must reject localhost");
+        assert!(
+            error_chain_contains(&err, "no public address"),
+            "unexpected error for filtered localhost: {err:?}"
         );
     }
 }

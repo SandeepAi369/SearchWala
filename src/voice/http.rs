@@ -50,7 +50,7 @@ const MAX_FRAME: usize = 2 * SAMPLE_RATE * 2;
 const QUIET_SOCKET: Duration = Duration::from_secs(15);
 
 /// Decides whether a request comes from SearchWala's own page.
-pub type Guard = fn(&HeaderMap) -> bool;
+pub type Guard = Arc<dyn Fn(&HeaderMap) -> bool + Send + Sync>;
 
 pub struct Voice {
     local: Arc<LocalBackend>,
@@ -66,14 +66,18 @@ pub struct Voice {
 impl Voice {
     /// `allow_local`: whether a custom speech service may be on this machine
     /// or network. Safe when only this machine can reach SearchWala.
-    pub fn new(model: Arc<ModelStore>, guard: Guard, allow_local: bool) -> Arc<Self> {
+    pub fn new(
+        model: Arc<ModelStore>,
+        guard: impl Fn(&HeaderMap) -> bool + Send + Sync + 'static,
+        allow_local: bool,
+    ) -> Arc<Self> {
         Arc::new(Self {
             local: LocalBackend::new(model.clone()),
             custom: CustomBackend { allow_local },
             model,
             adding: Mutex::default(),
             slot: Arc::new(Semaphore::new(1)),
-            guard,
+            guard: Arc::new(guard),
         })
     }
 

@@ -43,6 +43,8 @@ struct AppState {
     chats: Option<chats::ChatStore>,
     /// Pipelines of saved turns still running, so Stop can cancel them.
     running: std::sync::Mutex<std::collections::HashMap<i64, tokio::task::AbortHandle>>,
+    /// True when bound to loopback only, used by `from_own_page`.
+    loopback_bind: bool,
 }
 
 const SEARCH_UI: &str = include_str!("../ui.html");
@@ -73,13 +75,16 @@ fn params_from(
 /// loopback Host, which also defeats DNS rebinding. CORS is permissive for
 /// the search API, so without this any website could read saved
 /// conversations from http://localhost:8000.
-fn from_own_page(headers: &axum::http::HeaderMap) -> bool {
+fn is_loopback_bind(bind_host: &str) -> bool {
+    bind_host.eq_ignore_ascii_case("localhost")
+        || matches!(bind_host, "127.0.0.1" | "::1" | "[::1]")
+}
+
+fn from_own_page(headers: &axum::http::HeaderMap, loopback_bind: bool) -> bool {
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
-    let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1".into());
-    let loopback_bind = matches!(bind.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
     let host_name = host.rsplit_once(':').map_or(host, |(h, p)| {
         if p.chars().all(|c| c.is_ascii_digit()) {
             h
@@ -87,7 +92,10 @@ fn from_own_page(headers: &axum::http::HeaderMap) -> bool {
             host
         }
     });
-    if loopback_bind && !matches!(host_name, "127.0.0.1" | "localhost" | "[::1]") {
+    if loopback_bind
+        && !(host_name.eq_ignore_ascii_case("localhost")
+            || matches!(host_name, "127.0.0.1" | "[::1]"))
+    {
         return false;
     }
     match headers
@@ -97,7 +105,7 @@ fn from_own_page(headers: &axum::http::HeaderMap) -> bool {
         None => true,
         Some(origin) => origin
             .split_once("://")
-            .is_some_and(|(_, rest)| rest == host),
+            .is_some_and(|(_, rest)| rest.eq_ignore_ascii_case(host)),
     }
 }
 
@@ -190,7 +198,13 @@ async fn run_saved(
     focus_override: Option<&str>,
 ) -> SearchResponse {
     let mut params = params_from(body.clone(), focus_override, None);
-    let turn = begin_turn(state, &body, from_own_page(headers), &mut params).await;
+    let turn = begin_turn(
+        state,
+        &body,
+        from_own_page(headers, state.loopback_bind),
+        &mut params,
+    )
+    .await;
     let mut response = search::execute_search_full(params, Some(&state.temp_db), None).await;
     finish_turn(state, &turn, &mut response).await;
     response
@@ -337,7 +351,13 @@ async fn stream_handler(
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(64);
     let mut params = params_from(body.clone(), None, None);
     let state = state.0.clone();
-    let turn = begin_turn(&state, &body, from_own_page(&headers), &mut params).await;
+    let turn = begin_turn(
+        &state,
+        &body,
+        from_own_page(&headers, state.loopback_bind),
+        &mut params,
+    )
+    .await;
 
     tokio::spawn(async move {
         let (ptx, mut prx) = tokio::sync::mpsc::channel::<search::Progress>(32);
@@ -426,7 +446,7 @@ fn store_for<'a>(
     state: &'a AppState,
     headers: &axum::http::HeaderMap,
 ) -> Result<&'a chats::ChatStore, (StatusCode, Json<serde_json::Value>)> {
-    if !from_own_page(headers) {
+    if !from_own_page(headers, state.loopback_bind) {
         return Err(forbidden());
     }
     state.chats.as_ref().ok_or_else(|| {
@@ -1250,17 +1270,14 @@ fn build_app_router(
         .route("/health/cache", get(cache_stats_handler))
         .with_state(state);
 
-    let only_this_machine = matches!(
-        bind_host.as_str(),
-        "127.0.0.1" | "localhost" | "::1" | "[::1]"
-    );
+    let only_this_machine = is_loopback_bind(&bind_host);
     let speech_model = voice::model::ModelStore::new(
         voice::model::ModelFile::nemotron_q5(),
         chats::ChatStore::data_dir().join("models"),
     );
     app = app.merge(voice::http::routes(voice::http::Voice::new(
         speech_model,
-        from_own_page,
+        move |h| from_own_page(h, only_this_machine),
         only_this_machine || ssrf::allow_local_from_env(),
     )));
 
@@ -1348,6 +1365,7 @@ async fn run_http_server(
         temp_db,
         chats,
         running: Default::default(),
+        loopback_bind: is_loopback_bind(&bind_host),
     });
 
     let app = build_app_router(state, mcp_server, bind_host.clone());
@@ -1456,6 +1474,7 @@ mod searxng_http_tests {
             temp_db: cache::TempDb::new(),
             chats: None,
             running: Default::default(),
+            loopback_bind: true,
         });
         let app = build_app_router(state, None, "127.0.0.1".to_string());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1619,5 +1638,45 @@ mod searxng_http_tests {
         assert!(first["engines"].as_array().is_some_and(|e| !e.is_empty()));
         assert!(first["score"].as_f64().is_some_and(|s| s > 0.0));
         assert_eq!(first["category"], "general");
+    }
+
+    #[test]
+    fn from_own_page_respects_loopback_flag_not_env() {
+        let headers = |host: &str, origin: Option<&str>| {
+            let mut h = axum::http::HeaderMap::new();
+            h.insert(axum::http::header::HOST, host.parse().unwrap());
+            if let Some(o) = origin {
+                h.insert(axum::http::header::ORIGIN, o.parse().unwrap());
+            }
+            h
+        };
+        // Loopback bind blocks DNS-rebinding Host headers, allows loopback.
+        assert!(from_own_page(&headers("127.0.0.1:8000", None), true));
+        assert!(from_own_page(
+            &headers("LOCALHOST:8000", Some("http://localhost:8000")),
+            true
+        ));
+        assert!(from_own_page(
+            &headers("[::1]:8000", Some("http://[::1]:8000")),
+            true
+        ));
+        assert!(!from_own_page(&headers("evil.example:8000", None), true));
+        assert!(!from_own_page(
+            &headers("127.0.0.1:8000", Some("http://evil.example")),
+            true
+        ));
+        // Non-loopback bind (--bind 0.0.0.0) allows LAN Host when Origin matches or is absent.
+        assert!(from_own_page(&headers("192.168.1.10:8000", None), false));
+        assert!(from_own_page(
+            &headers("192.168.1.10:8000", Some("http://192.168.1.10:8000")),
+            false
+        ));
+        assert!(!from_own_page(
+            &headers("192.168.1.10:8000", Some("http://evil.example")),
+            false
+        ));
+        assert!(is_loopback_bind("localhost") && is_loopback_bind("LOCALHOST"));
+        assert!(is_loopback_bind("127.0.0.1") && is_loopback_bind("::1"));
+        assert!(!is_loopback_bind("0.0.0.0"));
     }
 }
