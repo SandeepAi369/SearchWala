@@ -2959,6 +2959,7 @@
           super();
           this.log=[];this.base=0;this.play=0;this.hold=true;this.open=true;this.live=true;
           this.noise=.001;this.quiet=0;this.n=0;this.sq=0;
+          this.every=Math.max(1,Math.round(.045*sampleRate/128));
           this.max=Math.ceil(60*sampleRate/128);
           this.gap=Math.ceil(.7*sampleRate/128); // long enough to end a sentence
           this.port.onmessage=({data:d})=>{
@@ -2985,8 +2986,8 @@
             this.quiet=b.quiet?this.quiet+1:0;
             output[0].set(b.x);this.play++;
           }
-          if(++this.n===16){
-            this.port.postMessage({rms:Math.sqrt(this.sq/2048),play:this.play,end,quiet:this.quiet});
+          if(++this.n===this.every){
+            this.port.postMessage({rms:Math.sqrt(this.sq/(128*this.n)),blocks:this.n,play:this.play,end,quiet:this.quiet});
             this.n=0;this.sq=0;
           }
           return this.live;
@@ -3001,7 +3002,11 @@
       try{
         try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:true,autoGainControl:true}})}
         catch(e){throw micFail(e)}
-        ctx=new AudioContext();
+        // Edge's service understands 16 kHz tracks only. Firefox cannot open a
+        // microphone at another rate than its own, and does not need it.
+        let mic;
+        try{ctx=new AudioContext({sampleRate:16000});mic=ctx.createMediaStreamSource(stream)}
+        catch(_){ctx?.close().catch(()=>{});ctx=new AudioContext();mic=ctx.createMediaStreamSource(stream)}
         const url=URL.createObjectURL(new Blob([FEED_WORKLET],{type:'text/javascript'}));
         await ctx.audioWorklet.addModule(url).finally(()=>URL.revokeObjectURL(url));
         if(ctx.state==='suspended')await ctx.resume();
@@ -3009,13 +3014,17 @@
         const out=ctx.createMediaStreamDestination();
         node.port.onmessage=({data})=>onSound(data);
         node.onprocessorerror=()=>onLost('failed');
-        ctx.createMediaStreamSource(stream).connect(node).connect(out);
+        mic.connect(node).connect(out);
         stream.getAudioTracks()[0].onended=()=>onLost('mic_lost');
         return {track:out.stream.getAudioTracks()[0],perSecond:ctx.sampleRate/128,close,
           hold(){node.port.postMessage({hold:true})},playFrom(p){node.port.postMessage({from:p})},
           closeMic(){node.port.postMessage({close:true})}};
       }catch(e){close();throw e}
     }
+
+    // Whether this browser takes a track: null until tried. Edge refuses one
+    // with a network error until it has opened a microphone session itself.
+    let trackWorks=null;
 
     async function browserSource(chosen,on,live){
       if(!SpeechRec)throw voiceFail('unsupported');
@@ -3047,6 +3056,9 @@
       // is deaf while the next one starts. Given our track it keeps going,
       // and whatever it still misses can be played again.
       const canFeed=!!SpeechRec.available;
+      // How sessions listen: 'track' is ours, 'mic' the browser's own, and
+      // 'wake' a short microphone session that gets the service going.
+      let how=canFeed&&trackWorks!==false?'track':'mic', woken=false;
       let feed=null, play=0, end=0, quiet=0, spoken=0;
       let rec=null, ended=false, stopping=null, failures=0, began=0;
       // Certain text, where its sound ends, and how many results of the
@@ -3081,15 +3093,25 @@
         me.lang=lang;me.continuous=true;me.interimResults=true;
         if('processLocally' in me)me.processLocally=onDevice;
         before=sealed.text;sealed.count=0;settled=tail='';open_=[];
-        replay=!!feed&&play>sealed.at;began=Date.now();spoken=0;
-        me.onstart=()=>{if(me===rec){feed?.playFrom(sealed.at);on.ready();on.language(lang)}};
+        replay=how==='track'&&play>sealed.at;began=Date.now();spoken=0;
+        me.onstart=()=>{
+          if(me!==rec||ended)return;
+          if(how==='track')feed.playFrom(sealed.at);
+          on.ready();on.language(lang);
+        };
+        // Edge says "start" even when it is about to refuse. Sound flowing for
+        // a second is the sign that its service is awake.
+        me.onaudiostart=()=>{
+          if(how==='wake')setTimeout(()=>{if(me===rec&&!ended){how='track';restart()}},1000);
+        };
         me.onresult=e=>{
           if(me!==rec||ended)return;
           lastWord=Date.now();spoken=failures=0;
+          if(how==='track')trackWorks=true;
           const list=[...e.results];
           open_=list.slice(sealed.count);
           const sentence=joinResults(open_);
-          if(auto&&feed&&!switched&&!asked){
+          if(auto&&how==='track'&&!switched&&!asked){
             const better=judgeLanguage(sentence,lang);
             if(better&&better!==lang){
               // Wrong language: hear this sentence again in the other one.
@@ -3103,11 +3125,20 @@
           if(sentence.trim())ghost='';
           show();
           if(tail)wordAt=play;
-          else if(sentence.trim())seal(committed(),list.length);
+          else if(sentence.trim()){
+            seal(committed(),list.length);
+            // Without a replay, at least the next sentence is heard right.
+            const better=auto&&how==='mic'&&!asked&&judgeLanguage(sentence,lang);
+            if(better&&better!==lang){lang=better;restart()}
+          }
         };
         me.onerror=e=>{
           if(me!==rec||ended||e.error==='no-speech'||e.error==='aborted')return;
-          if(e.error==='network'){failures++;return} // onend tries again
+          if(e.error==='network'){
+            // onend tries again, in another way if the track was refused.
+            if(how==='track'&&!trackWorks)trackRefused();else failures++;
+            return;
+          }
           fail({'not-allowed':'denied','audio-capture':'no_mic','service-not-allowed':'not_allowed','language-not-supported':'language'}[e.error]||'failed',e.message||e.error);
         };
         me.onend=()=>{
@@ -3118,21 +3149,26 @@
           rec=null;
           // Hear a cut sentence again, but only once, and not if it was
           // complete anyway. A line that keeps failing must still move on.
-          if(feed&&open_.length&&(cuts++>0||quiet>feed.perSecond*.5))seal(glue(committed(),tail),0);
+          if(how==='track'&&open_.length&&(cuts++>0||quiet>feed.perSecond*.5))seal(glue(committed(),tail),0);
           restart();
         };
-        try{me.start(...(feed?[feed.track]:[]))}catch(e){fail('failed',e.message)}
+        try{me.start(...(how==='track'?[feed.track]:[]))}catch(e){fail('failed',e.message)}
+      }
+      function trackRefused(){
+        if(woken){trackWorks=false;how='mic'}else{woken=true;how='wake'}
+        began=0; // does not count as a failed session
+        console.info('voice: the browser refused our audio, continuing with',how);
       }
       // Everything up to the newest word is certain now. A new session starts
       // right after it, before whatever is said next.
       function seal(text,count){
-        const at=Math.min(wordAt||play,play-Math.round((feed?.perSecond||0)*.3));
+        const at=how==='track'?Math.min(wordAt||play,play-Math.round(feed.perSecond*.3)):0;
         sealed={text,at:Math.max(sealed.at,at),count};
         open_=[];switched=false;cuts=0;wordAt=0;ghost='';
       }
       // Start a new session from the last certain text.
       function restart(){
-        if(feed){
+        if(how!=='mic'){
           ghost=joinResults(open_)||ghost;
           settled=tail='';before=sealed.text;replay=false;
           feed.hold();
@@ -3156,10 +3192,14 @@
         on.level(ringLevel(d.rms));
         const s=feed?.perSecond||375;
         // Long silence is certain too; do not keep it for a replay.
-        if(!open_.length&&!ghost&&play-sealed.at>4*s)sealed.at=play-Math.round(3.5*s);
+        if(how==='track'&&trackWorks&&!open_.length&&!ghost&&play-sealed.at>4*s)sealed.at=play-Math.round(3.5*s);
         // A recognizer that stays silent while someone talks is stuck.
-        if(d.rms>.02)spoken+=16/s;
-        if(spoken>6&&rec&&!stopping){spoken=0;restart()}
+        if(d.rms>.02)spoken+=d.blocks/s;
+        if(how==='track'&&rec&&!stopping&&spoken>(trackWorks?6:4)){
+          spoken=0;
+          if(!trackWorks)trackRefused();
+          restart();
+        }
       }
       const clock=setInterval(()=>{
         if(Date.now()-opened>VOICE_MAX_MS)stop('limit');
@@ -3169,10 +3209,10 @@
         if(stopping||ended)return;
         stopping=reason;
         const wait=ms=>new Promise(r=>setTimeout(r,ms));
-        if(feed){
+        if(feed&&how!=='mic'){
           feed.closeMic();
           // Let the recognizer hear everything first, replay included.
-          for(let i=0;i<450&&!ended&&(!rec||play<end);i++)await wait(100);
+          for(let i=0;i<450&&!ended&&(!rec||how==='wake'||(how==='track'&&play<end));i++)await wait(100);
           await wait(250);
         }
         if(ended)return;
