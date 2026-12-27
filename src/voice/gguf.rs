@@ -22,6 +22,20 @@ const SUPER: usize = 256;
 
 /// Settings, vocabulary and tensor list; about 1 MB in the published files.
 const MAX_HEADER: u64 = 32 << 20;
+const MAX_TENSORS: usize = 65_536;
+const MAX_META: usize = 65_536;
+const MAX_ARRAY_LEN: usize = 1_000_000;
+const MAX_ALIGN: usize = 1 << 20;
+
+fn min_item_bytes(ty: u32) -> Result<usize, VoiceError> {
+    Ok(match ty {
+        0 | 1 | 7 => 1,
+        2 | 3 => 2,
+        4..=6 => 4,
+        8 | 10..=12 => 8,
+        _ => return Err(bad(format!("unknown metadata type {ty}"))),
+    })
+}
 
 trait Source: Read + Seek + Send {}
 impl<T: Read + Seek + Send> Source for T {}
@@ -141,13 +155,19 @@ impl<'a> Reader<'a> {
             8 => Value::Str(self.string()?),
             9 if depth == 0 => {
                 let item = self.u32()?;
+                let min = min_item_bytes(item)?;
                 let n = self.len()?;
-                // Every item takes at least one byte, so a claimed count
-                // beyond the file size is a lie, not a big array.
-                if n > self.b.len() - self.at {
-                    return Err(bad("array is longer than the file"));
+                if n > MAX_ARRAY_LEN {
+                    return Err(bad("array has too many items"));
                 }
-                let mut v = Vec::with_capacity(n);
+                let need = n
+                    .checked_mul(min)
+                    .filter(|&bytes| bytes <= self.b.len() - self.at)
+                    .ok_or_else(|| bad("array is longer than the file"))?;
+                if matches!(item, 6 | 7 | 12) {
+                    return self.skip(need);
+                }
+                let mut v = Vec::with_capacity(n.min(4096));
                 for _ in 0..n {
                     v.push(self.value(item, 1)?);
                 }
@@ -181,6 +201,12 @@ impl Gguf {
         }
         let n_tensors = r.len()?;
         let n_meta = r.len()?;
+        if n_tensors > MAX_TENSORS {
+            return Err(bad(format!("too many tensors ({n_tensors})")));
+        }
+        if n_meta > MAX_META {
+            return Err(bad(format!("too many metadata entries ({n_meta})")));
+        }
 
         let mut meta = HashMap::new();
         for _ in 0..n_meta {
@@ -209,10 +235,16 @@ impl Gguf {
         }
 
         let align = match meta.get("general.alignment") {
-            Some(Value::Int(a)) if *a > 0 => *a as usize,
-            _ => 32,
+            None => 32,
+            Some(Value::Int(a)) => usize::try_from(*a)
+                .ok()
+                .filter(|&a| a.is_power_of_two() && a <= MAX_ALIGN)
+                .ok_or_else(|| bad("invalid alignment"))?,
+            Some(_) => return Err(bad("alignment is not a number")),
         };
-        let data_start = r.at.next_multiple_of(align);
+        let data_start =
+            r.at.checked_next_multiple_of(align)
+                .ok_or_else(|| bad("alignment overflow"))?;
         if meta.contains_key("asr.head_type") {
             rename_nemo(&mut meta, &mut tensors)?;
         }
@@ -324,7 +356,10 @@ impl Gguf {
     /// smaller downloads (Q4/Q5) as fast to run as the 8-bit one.
     pub fn matrix(&self, name: &str, rows: usize, cols: usize) -> Result<QMat, VoiceError> {
         let (kind, n, data) = self.raw(name)?;
-        if n != rows * cols || !cols.is_multiple_of(BLOCK) {
+        let expected = rows
+            .checked_mul(cols)
+            .ok_or_else(|| bad(format!("{name} matrix dimensions overflow")))?;
+        if n != expected || !cols.is_multiple_of(BLOCK) {
             return Err(bad(format!("{name} is not a {rows} x {cols} matrix")));
         }
         if kind != Kind::Q8_0 {
@@ -405,8 +440,14 @@ fn rename_nemo(
         }
     }
     if let Some(Value::Int(kernel)) = meta.get("asr.encoder.conv_kernel_size") {
-        let left = Value::Int(kernel - 1);
-        meta.insert("stt.parakeet.encoder.conv_context_left".into(), left);
+        let left = kernel
+            .checked_sub(1)
+            .filter(|&v| v >= 0)
+            .ok_or_else(|| bad("invalid conv kernel"))?;
+        meta.insert(
+            "stt.parakeet.encoder.conv_context_left".into(),
+            Value::Int(left),
+        );
     }
     // Weights are stored inputs first, so the second size is the outputs.
     if let Some(t) = tensors.get("prompt.mlp.0.weight") {
@@ -597,5 +638,59 @@ mod tests {
         let g = open(f).unwrap();
         assert!(g.floats("w", 64).is_err());
         assert!(g.floats("missing", 1).is_err());
+    }
+
+    #[test]
+    fn hostile_metadata_and_headers_are_rejected() {
+        let header = |n_tensors: u64, n_meta: u64| {
+            let mut f = b"GGUF\x03\0\0\0".to_vec();
+            f.extend(n_tensors.to_le_bytes());
+            f.extend(n_meta.to_le_bytes());
+            f
+        };
+        // Too many tensors.
+        assert!(open(header((MAX_TENSORS + 1) as u64, 0)).is_err());
+        // Claims 10M strings in a tiny buffer.
+        let mut f = header(0, 1);
+        f.extend(1u64.to_le_bytes());
+        f.push(b'a');
+        f.extend(9u32.to_le_bytes()); // array
+        f.extend(8u32.to_le_bytes()); // string
+        f.extend(10_000_000u64.to_le_bytes());
+        assert!(open(f).is_err());
+        // Claims 30M u8s in a tiny buffer (exceeds MAX_ARRAY_LEN and buffer size).
+        let mut f = header(0, 1);
+        f.extend(1u64.to_le_bytes());
+        f.push(b'b');
+        f.extend(9u32.to_le_bytes());
+        f.extend(0u32.to_le_bytes()); // u8
+        f.extend(30_000_000u64.to_le_bytes());
+        assert!(open(f).is_err());
+        // Non-power-of-two alignment and oversized alignment.
+        for align in [0u64, 3, (MAX_ALIGN as u64) * 2] {
+            let mut f = header(0, 1);
+            let k = b"general.alignment";
+            f.extend((k.len() as u64).to_le_bytes());
+            f.extend(k);
+            f.extend(10u32.to_le_bytes()); // uint64
+            f.extend(align.to_le_bytes());
+            assert!(open(f).is_err(), "align {align}");
+        }
+        // NeMo conv kernel = i64::MIN must error instead of overflowing.
+        let mut f = header(0, 2);
+        let add_kv = |buf: &mut Vec<u8>, k: &[u8], ty: u32, v: &[u8]| {
+            buf.extend((k.len() as u64).to_le_bytes());
+            buf.extend(k);
+            buf.extend(ty.to_le_bytes());
+            buf.extend(v);
+        };
+        add_kv(&mut f, b"asr.head_type", 8, &[0; 8]);
+        add_kv(
+            &mut f,
+            b"asr.encoder.conv_kernel_size",
+            11,
+            &i64::MIN.to_le_bytes(),
+        );
+        assert!(open(f).is_err());
     }
 }

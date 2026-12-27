@@ -142,10 +142,19 @@ impl Encoder {
             get("att_context_left")?,
             get("conv_kernel")?,
         );
-        let known = get("subsampling_factor")? == SUBSAMPLING
+        let count = get("n_layers")?;
+        let known = (1..=16_384).contains(&d)
+            && (1..=65_536).contains(&d_ff)
+            && (1..=256).contains(&count)
+            && (1..=256).contains(&heads)
+            && left <= 4_096
+            && (1..=64).contains(&kernel)
+            && lookahead <= 64
+            && get("subsampling_factor")? == SUBSAMPLING
             && get("subsampling_channels")? == CHANNELS
-            && get("conv_context_left")? + 1 == kernel
-            && heads > 0
+            && get("conv_context_left")?.checked_add(1) == Some(kernel)
+            && d.checked_mul(kernel).is_some()
+            && 2usize.checked_mul(d).is_some()
             && d.is_multiple_of(heads);
         if !known {
             return Err(VoiceError::ModelInvalid("unknown encoder layout".into()));
@@ -197,7 +206,6 @@ impl Encoder {
         };
         // Decoding the weights takes seconds on one thread, and the first
         // recording is waiting for it.
-        let count = get("n_layers")?;
         let parts: Vec<Result<Vec<Layer>, VoiceError>> = std::thread::scope(|s| {
             let (layer, threads) = (&layer, threads.max(1));
             let jobs: Vec<_> = (0..threads)

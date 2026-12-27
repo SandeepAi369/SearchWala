@@ -193,22 +193,30 @@ vectorized! {
 vectorized! {
     /// Normalize one frame to mean 0 and variance 1, then scale and shift.
     pub fn layer_norm(x: &[f32], gain: &[f32], bias: &[f32], out: &mut [f32]) {
+        let (chunks, rest) = x.as_chunks::<16>();
         let mut sums = [0f32; 16];
-        for c in x.as_chunks::<16>().0 {
+        for c in chunks {
             for i in 0..16 {
                 sums[i] += c[i];
             }
         }
         let n = x.len() as f32;
-        let mean = sums.iter().sum::<f32>() / n;
+        let mean = (sums.iter().sum::<f32>() + rest.iter().sum::<f32>()) / n;
         let mut sq = [0f32; 16];
-        for c in x.as_chunks::<16>().0 {
+        for c in chunks {
             for i in 0..16 {
                 let d = c[i] - mean;
                 sq[i] = fma::<FMA>(d, d, sq[i]);
             }
         }
-        let inv = 1.0 / (sq.iter().sum::<f32>() / n + 1e-5).sqrt();
+        let rest_sq: f32 = rest
+            .iter()
+            .map(|&v| {
+                let d = v - mean;
+                d * d
+            })
+            .sum();
+        let inv = 1.0 / ((sq.iter().sum::<f32>() + rest_sq) / n + 1e-5).sqrt();
         for (((o, x), g), b) in out.iter_mut().zip(x).zip(gain).zip(bias) {
             *o = fma::<FMA>((x - mean) * inv, *g, *b);
         }
@@ -266,6 +274,7 @@ vectorized! {
 
 impl QInput {
     fn set(&mut self, x: &[f32]) {
+        assert!(x.len().is_multiple_of(BLOCK));
         self.abs.resize(x.len(), 0);
         self.q.resize(x.len(), 0);
         self.scales.resize(x.len() / BLOCK, 0.0);
@@ -415,13 +424,13 @@ mod x86 {
             // SAFETY: i * 64 + 64 <= len and i * 2 + 2 <= number of scales.
             unsafe {
                 let wv = _mm512_loadu_si512(w.as_ptr().add(i * 64).cast());
-                let wsv = _mm_castpd_ps(_mm_load_sd(ws.as_ptr().add(i * 2).cast()));
+                let wsv = _mm_castsi128_ps(_mm_loadl_epi64(ws.as_ptr().add(i * 2).cast()));
                 for t in 0..LANES {
                     let qv = _mm512_loadu_si512(q[t].as_ptr().add(i * 64).cast());
                     let av = _mm512_loadu_si512(abs[t].as_ptr().add(i * 64).cast());
                     let signed = _mm512_mask_sub_epi8(wv, _mm512_movepi8_mask(qv), zero, wv);
                     let sums = _mm512_cvtepi32_ps(_mm512_dpbusd_epi32(zero, av, signed));
-                    let xsv = _mm_castpd_ps(_mm_load_sd(xs[t].as_ptr().add(i * 2).cast()));
+                    let xsv = _mm_castsi128_ps(_mm_loadl_epi64(xs[t].as_ptr().add(i * 2).cast()));
                     let s = _mm512_castps128_ps512(_mm_mul_ps(wsv, xsv));
                     acc[t] = _mm512_fmadd_ps(sums, _mm512_permutexvar_ps(halves, s), acc[t]);
                 }
@@ -570,5 +579,17 @@ mod tests {
         let mean = y.iter().sum::<f32>() / 64.0;
         let var = y.iter().map(|v| v * v).sum::<f32>() / 64.0;
         assert!(mean.abs() < 1e-5 && (var - 1.0).abs() < 1e-3);
+
+        for len in [19usize, 37] {
+            let x = noise(len, len as u32);
+            let gain = vec![1.0; len];
+            let bias = vec![0.0; len];
+            let mut y = vec![0.0; len];
+            layer_norm(&x, &gain, &bias, &mut y);
+            let mean = y.iter().sum::<f32>() / len as f32;
+            let var = y.iter().map(|v| v * v).sum::<f32>() / len as f32;
+            assert!(mean.abs() < 1e-5, "len={len} mean={mean}");
+            assert!((var - 1.0).abs() < 1e-3, "len={len} var={var}");
+        }
     }
 }

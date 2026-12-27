@@ -96,10 +96,14 @@ impl Pool {
         while s.remaining.load(Ordering::Acquire) != 0 {
             std::hint::spin_loop();
         }
+        // SAFETY: all workers are idle here (`remaining == 0`), so clearing
+        // the erased pointer prevents leaving a dangling reference behind.
+        unsafe { *s.job.get() = None };
+        let worker_panicked = s.panicked.swap(false, Ordering::Relaxed);
         if let Err(p) = mine {
             resume_unwind(p);
         }
-        if s.panicked.swap(false, Ordering::Relaxed) {
+        if worker_panicked {
             panic!("a speech worker panicked");
         }
     }
@@ -174,6 +178,24 @@ mod tests {
         let mut pool = Pool::new(3);
         let r = catch_unwind(AssertUnwindSafe(|| {
             pool.run(&|p| assert!(p != 2, "boom"));
+        }));
+        assert!(r.is_err());
+        let n = AtomicUsize::new(0);
+        pool.run(&|_| {
+            n.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(n.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn simultaneous_main_and_worker_panics_do_not_poison_next_run() {
+        let mut pool = Pool::new(3);
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            pool.run(&|p| {
+                if p == 0 || p == 2 {
+                    panic!("dual boom {p}");
+                }
+            });
         }));
         assert!(r.is_err());
         let n = AtomicUsize::new(0);

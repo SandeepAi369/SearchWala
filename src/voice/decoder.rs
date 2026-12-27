@@ -110,25 +110,37 @@ impl Decoder {
         let (hidden, vocab) = (get("predictor.hidden")?, get("predictor.vocab")?);
         let (joint, prompts) = (get("joint.hidden")?, get("prompt.num_prompts")?);
         let mlp = get("prompt.hidden")?;
+        let n_layers = get("predictor.n_layers")?;
         let pieces = g.strings("tokenizer.ggml.tokens")?;
         let blank = g.usize("tokenizer.ggml.blank_token_id")?;
-        if tags.len() != ids.len()
+        let valid_dims = (1..=16_384).contains(&hidden)
+            && (1..=262_144).contains(&vocab)
+            && (1..=16_384).contains(&joint)
+            && (1..=4_096).contains(&prompts)
+            && (1..=16_384).contains(&mlp)
+            && (1..=16).contains(&n_layers)
+            && width.checked_add(prompts).is_some();
+        let Some(gate_hidden) = 4usize.checked_mul(hidden) else {
+            return Err(VoiceError::ModelInvalid("predictor size overflow".into()));
+        };
+        if !valid_dims
+            || tags.len() != ids.len()
             || pieces.len() != vocab
             || blank >= vocab
             || ids.iter().any(|&i| i >= prompts)
         {
             return Err(VoiceError::ModelInvalid("inconsistent vocabulary".into()));
         }
-        let lstm = (0..get("predictor.n_layers")?)
+        let lstm = (0..n_layers)
             .map(|i| {
-                let mut bias = g.floats(&format!("pred.lstm.{i}.bias"), 4 * hidden)?;
+                let mut bias = g.floats(&format!("pred.lstm.{i}.bias"), gate_hidden)?;
                 let second = format!("pred.lstm.{i}.bias2");
                 if g.has(&second) {
-                    axpy(1.0, &g.floats(&second, 4 * hidden)?, &mut bias);
+                    axpy(1.0, &g.floats(&second, gate_hidden)?, &mut bias);
                 }
                 Ok(Lstm {
-                    input: g.matrix(&format!("pred.lstm.{i}.Wx"), 4 * hidden, hidden)?,
-                    hidden: g.matrix(&format!("pred.lstm.{i}.Wh"), 4 * hidden, hidden)?,
+                    input: g.matrix(&format!("pred.lstm.{i}.Wx"), gate_hidden, hidden)?,
+                    hidden: g.matrix(&format!("pred.lstm.{i}.Wh"), gate_hidden, hidden)?,
                     bias,
                 })
             })
