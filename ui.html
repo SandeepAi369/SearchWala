@@ -429,7 +429,15 @@
     .v-section{margin:22px -6px 6px;padding:16px 14px;border:1px solid var(--border-2);border-radius:16px;background:var(--bg)}
     .v-section h3{display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:15px;font-weight:700}
     .v-section h3 svg{width:17px;height:17px;color:var(--accent)}
-    .v-opt.off{opacity:.55;cursor:default}
+    .v-add{margin:0 0 10px;font-size:12.5px;color:var(--ink-2)}
+    .v-add summary{padding:3px 2px;cursor:pointer;font-weight:600;color:var(--accent)}
+    .v-add p{margin:8px 2px;font-size:12px;line-height:1.5;color:var(--muted)}
+    .v-add code{word-break:break-all;color:var(--ink-2)}
+    .v-line{display:flex;gap:8px}
+    .v-line input,.v-model select{flex:1;min-width:0;width:100%;height:36px;padding:0 11px;border-radius:10px;border:1px solid var(--border-2);background:var(--surface);color:var(--ink);font-size:13px;font-family:inherit}
+    .v-line .btn-primary{height:36px}
+    .v-presets{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;color:var(--muted)}
+    #voiceCustom .hint{font-size:11.5px;line-height:1.45;color:var(--muted);margin-left:26px}
     .v-state{padding:2px 9px;border-radius:999px;background:var(--surface-3);color:var(--ink-2);font-size:11.5px;font-weight:600;white-space:nowrap}
     .v-state.busy{background:var(--accent-bg);color:var(--accent)}
     .v-state.ok{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
@@ -643,7 +651,7 @@
                 </div>
               </div>
               <div class="foot-right">
-                <button id="improveBtn" class="chip-btn" type="button" onclick="improveQuery()" title="Fixes typos and punctuation only, using your main AI model" aria-label="Improve query" disabled><svg class="i"><use href="#i-wand"/></svg><span>Improve query</span></button>
+                <button id="improveBtn" class="chip-btn" type="button" onclick="improveQuery()" title="Corrects and improves your question with your main AI model" aria-label="Improve query" disabled><svg class="i"><use href="#i-wand"/></svg><span>Improve query</span></button>
                 <div class="dropdown voice-dropdown">
                   <button id="voiceLangBtn" class="chip-btn" type="button" onclick="toggleVoiceMenu()" title="Voice typing language" aria-haspopup="listbox" aria-expanded="false"><svg class="i"><use href="#i-mic"/></svg><span id="voiceLangLabel">English</span><svg class="i chev"><use href="#i-chev"/></svg></button>
                   <div id="voiceMenu" class="menu hidden" role="listbox" aria-label="Voice typing language"></div>
@@ -731,8 +739,22 @@
         <label class="v-opt"><input type="radio" name="voiceBackend" value="browser" checked /><span><b>Browser <span class="tag">Default</span></b><small>Nothing to download. If your browser can't do it on this device, your voice goes to the browser's maker. You are asked before that happens.</small></span></label>
         <label class="v-opt"><input type="radio" name="voiceBackend" value="local" /><span><b>Local <span class="tag accent">Recommended</span></b><small>Private: your voice never leaves this computer. Needs one 560 MB download and about 700 MB of memory while in use.</small></span></label>
         <div id="voiceModel" class="v-model"><div class="row"><span>Speech model</span><span class="v-state">Checking…</span></div></div>
-        <label class="v-opt off"><input type="radio" name="voiceBackend" value="cloud" disabled /><span><b>Your own cloud key <span class="tag">Coming later</span></b><small>Use a speech service with your own API key.</small></span></label>
-        <div class="field" style="margin-top:14px"><label for="voiceLang">Language you speak</label><select id="voiceLang"></select></div>
+        <details id="voiceAdd" class="v-add">
+          <summary>Add another speech model</summary>
+          <p>Paste the link of a Nemotron 3.5 <b>.gguf</b> file on Hugging Face, for example one trained for another language.</p>
+          <div class="v-line"><input id="voiceLink" type="url" placeholder="https://huggingface.co/…/model.gguf" aria-label="Link of the model file" /><button type="button" class="btn-primary" onclick="addVoiceFile()">Add</button></div>
+          <p>Or copy the file into this folder yourself: <code id="voiceFolder"></code></p>
+        </details>
+        <label class="v-opt"><input type="radio" name="voiceBackend" value="custom" /><span><b>Custom service</b><small>Any speech model behind a web address: OpenAI, Groq, or a server you run. Your voice is sent to that address.</small></span></label>
+        <div id="voiceCustom" class="v-model hidden">
+          <div class="v-presets">Fill in: <button type="button" onclick="customPreset('openai')">OpenAI</button><button type="button" onclick="customPreset('groq')">Groq</button><button type="button" onclick="customPreset('own')">My own server</button></div>
+          <div class="field"><label for="customUrl">Address</label><input id="customUrl" type="url" placeholder="https://…/v1" /></div>
+          <div class="field"><label for="customModel">Model</label><input id="customModel" type="text" placeholder="whisper-large-v3" /></div>
+          <div class="field"><label for="customKey">API key</label><input id="customKey" type="password" placeholder="Leave empty if not needed" autocomplete="off" /></div>
+          <label class="check-row"><input id="customLive" type="checkbox" checked /> Show words while I speak</label>
+          <div class="hint">Sends each sentence several times as it grows, which a paid service counts. Off: each sentence is sent once, when you pause.</div>
+        </div>
+        <div class="field" style="margin-top:14px"><label for="voiceLang">Language you speak</label><select id="voiceLang"></select><button id="voiceLangRemove" class="link-btn hidden" type="button" style="margin-top:7px" onclick="removeVoiceLang()">Remove this language</button></div>
         <label class="check-row"><input id="voiceAutoSearch" type="checkbox" /> Search as soon as I stop the microphone</label>
         <div class="field"><div class="hint" style="margin:0 0 0 26px">Off: the text waits in the box until you press Enter.</div></div>
         <button id="voiceConsentReset" class="link-btn hidden" type="button" onclick="resetVoiceConsent()">Ask me again before using my browser's online speech service</button>
@@ -2390,6 +2412,10 @@
       ['ro-RO','Romanian','Română'],['ru-RU','Russian','Русский'],['sk-SK','Slovak','Slovenčina'],['es-ES','Spanish','Español'],['es-US','Spanish (US)','Español (US)'],
       ['sv-SE','Swedish','Svenska'],['tr-TR','Turkish','Türkçe'],['uk-UA','Ukrainian','Українська'],['vi-VN','Vietnamese','Tiếng Việt'],
     ];
+    // Languages the user added by code.
+    const addedLangs=()=>{try{return JSON.parse(store('ss_voice_added')||'[]').filter(c=>typeof c==='string')}catch(_){return []}};
+    const langName=c=>{try{return new Intl.DisplayNames(['en'],{type:'language'}).of(c)||c}catch(_){return c}};
+    const allLangs=()=>[...VOICE_LANGS,...addedLangs().map(c=>[c,langName(c),langName(c)])];
     // The local model has no separate Indian English; US English covers it.
     const LOCAL_LANG_ALIAS={'en-IN':'en-US'};
     const VOICE_SILENCE_MS=60000, VOICE_MAX_MS=600000;
@@ -2402,17 +2428,23 @@
     let writingQuery=false;    // our own edits must not count as the user's
 
     const store=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(_){return null}};
-    const voiceBackend=()=>store('ss_voice_backend')==='local'?'local':'browser';
+    const voiceBackend=()=>{const b=store('ss_voice_backend');return b==='local'||b==='custom'?b:'browser'};
+    // The added model chosen for Local, or '' for the standard one.
+    const voiceFile=()=>{const f=store('ss_voice_file')||'';return !voiceStatus?.files||voiceStatus.files.some(x=>x.name===f)?f:''};
     // Saved choice, or automatic.
-    const voiceLang=()=>{const c=store('ss_voice_language');return VOICE_LANGS.some(l=>l[0]===c)?c:'auto'};
-    const langInfo=c=>VOICE_LANGS.find(l=>l[0]===c)||VOICE_LANGS[0];
+    const voiceLang=()=>{const c=store('ss_voice_language');return allLangs().some(l=>l[0]===c)?c:'auto'};
+    const langInfo=c=>allLangs().find(l=>l[0]===c)||VOICE_LANGS[0];
     const localLang=c=>LOCAL_LANG_ALIAS[c]||c;
-    const localHas=c=>c==='auto'||!voiceStatus?.languages||voiceStatus.languages.includes(localLang(c));
+    const localHas=c=>c==='auto'||!!voiceFile()||!voiceStatus?.languages||voiceStatus.languages.includes(localLang(c));
 
     function initVoice(){
-      const sel=$('voiceLang');
-      sel.innerHTML=VOICE_LANGS.map(([c,n,own])=>`<option value="${c}">${esc(n)}${c==='auto'?' (Hindi or English, detected as you speak)':own!==n?' · '+esc(own):''}</option>`).join('');
-      sel.onchange=()=>setVoiceLang(sel.value);
+      $('voiceLang').onchange=e=>e.target.value==='+'?addVoiceLang():setVoiceLang(e.target.value);
+      for(const [id,key] of [['customUrl','ss_custom_url'],['customModel','ss_custom_model'],['customKey','ss_custom_key']]){
+        $(id).value=store(key)||'';
+        $(id).onchange=()=>store(key,$(id).value.trim());
+      }
+      $('customLive').checked=store('ss_custom_live')!=='0';
+      $('customLive').onchange=e=>store('ss_custom_live',e.target.checked?'1':'0');
       document.querySelectorAll('[name=voiceBackend]').forEach(i=>{
         i.onchange=()=>{store('ss_voice_backend',i.value);syncVoiceUI();refreshVoiceModel()};
       });
@@ -2423,6 +2455,31 @@
       // Asks for the state only. Nothing but the Download button starts it.
       if(voiceBackend()==='local')refreshVoiceModel();
     }
+    // Any language a browser, service or added model may know, by its code.
+    function addVoiceLang(){
+      const typed=(prompt('Language code, for example ta-IN for Tamil, bho for Bhojpuri or sw for Swahili:')||'').trim();
+      let code=null;
+      try{code=typed&&Intl.getCanonicalLocales(typed.replace(/_/g,'-'))[0]}catch(_){}
+      if(!code||langName(code)===code){
+        if(typed)toast(`"${typed}" is not a known language code`,true,4000);
+        syncVoiceUI();
+        return;
+      }
+      if(!allLangs().some(l=>l[0]===code))store('ss_voice_added',JSON.stringify([...addedLangs(),code]));
+      setVoiceLang(code);
+    }
+    function removeVoiceLang(){
+      store('ss_voice_added',JSON.stringify(addedLangs().filter(c=>c!==voiceLang())));
+      setVoiceLang('auto');
+    }
+    // Fills in a known service. The main AI key fits if it is from there.
+    function customPreset(kind){
+      const p={openai:['https://api.openai.com/v1','gpt-4o-mini-transcribe'],groq:['https://api.groq.com/openai/v1','whisper-large-v3-turbo'],own:['http://localhost:8080/v1','whisper-1']}[kind];
+      $('customUrl').value=p[0];$('customModel').value=p[1];
+      $('customKey').value=dom.provider.value===kind?dom.apiKey.value.trim():'';
+      for(const id of ['customUrl','customModel','customKey'])$(id).onchange();
+      toast(kind==='own'?'Change the address to match your server':$('customKey').value?'Uses your main AI key':'Add your API key for this service',false,4000);
+    }
     function setVoiceLang(code){
       store('ss_voice_language',code);
       toggleVoiceMenu(false);
@@ -2432,7 +2489,10 @@
     }
     function syncVoiceUI(){
       const code=voiceLang();
+      $('voiceLang').innerHTML=allLangs().map(([c,n,own])=>`<option value="${esc(c)}">${esc(n)}${c==='auto'?' (Hindi or English, detected as you speak)':own!==n?' · '+esc(own):''}</option>`).join('')+'<option value="+">Other language…</option>';
       $('voiceLang').value=code;
+      $('voiceLangRemove').classList.toggle('hidden',!addedLangs().includes(code));
+      $('voiceCustom').classList.toggle('hidden',voiceBackend()!=='custom');
       // In automatic mode, name the language being heard.
       const heard=code==='auto'&&dictation?.heard;
       $('voiceLangLabel').textContent=langInfo(code)[2]+(heard?' · '+(heard==='hi-IN'?'हिन्दी':'English'):'');
@@ -2444,11 +2504,12 @@
       open=open??menu.classList.contains('hidden');
       if(open){
         const local=voiceBackend()==='local';
-        menu.innerHTML=VOICE_LANGS.map(([c,n,own])=>{
+        menu.innerHTML=allLangs().map(([c,n,own])=>{
           const off=local&&!localHas(c);
-          return `<button class="menu-item${c===voiceLang()?' active':''}" type="button" role="option" data-lang="${c}"${off?' disabled':''}><span class="m-body">${esc(own)}<small>${esc(c==='auto'?'Detects Hindi and English':n)}${off?' · Browser option only':''}</small></span><svg class="i m-check"><use href="#i-check"/></svg></button>`;
-        }).join('')+'<div class="menu-sep"></div><button class="menu-item" type="button" data-settings><svg class="i"><use href="#i-settings"/></svg><span class="m-body">Voice settings</span></button>';
+          return `<button class="menu-item${c===voiceLang()?' active':''}" type="button" role="option" data-lang="${c}"${off?' disabled':''}><span class="m-body">${esc(own)}<small>${esc(c==='auto'?'Detects Hindi and English':n)}${off?' · not in this model':''}</small></span><svg class="i m-check"><use href="#i-check"/></svg></button>`;
+        }).join('')+'<div class="menu-sep"></div><button class="menu-item" type="button" data-add><svg class="i"><use href="#i-plus"/></svg><span class="m-body">Other language…</span></button><button class="menu-item" type="button" data-settings><svg class="i"><use href="#i-settings"/></svg><span class="m-body">Voice settings</span></button>';
         menu.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>setVoiceLang(b.dataset.lang));
+        menu.querySelector('[data-add]').onclick=()=>{toggleVoiceMenu(false);addVoiceLang()};
         menu.querySelector('[data-settings]').onclick=()=>{toggleVoiceMenu(false);openSettings('voice')};
         $('modeMenu').classList.add('hidden');$('categoryMenu').classList.add('hidden');
       }
@@ -2459,25 +2520,26 @@
 
     // ── Local model download ──
     const mb=n=>Math.round(n/1e6);
-    async function voiceApi(path,method='GET'){
-      const res=await fetch(apiBase()+'/api/voice/'+path,{method});
+    async function voiceApi(path,method='GET',body){
+      const res=await fetch(apiBase()+'/api/voice/'+path,body?{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{method});
       const data=await res.json().catch(()=>({}));
       if(!res.ok)throw new Error(data.error||'the server answered '+res.status);
       return data;
     }
-    async function refreshVoiceModel(path='status',method='GET'){
+    async function refreshVoiceModel(path='status',method='GET',body){
       clearTimeout(voicePoll);
-      const before=voiceStatus?.local?.state;
-      try{voiceStatus=await voiceApi(path,method)}
+      const before=voiceStatus?.local?.state, wasAdding=voiceStatus?.adding?.state;
+      try{voiceStatus=await voiceApi(path,method,body)}
       catch(e){
         if(path!=='status')toast(e.message,true);
-        else if(before==='downloading')voicePoll=setTimeout(refreshVoiceModel,2000);
+        else if(before==='downloading'||wasAdding==='downloading')voicePoll=setTimeout(refreshVoiceModel,2000);
         return;
       }
       const m=voiceStatus.local, box=$('voiceModel');
+      $('voiceFolder').textContent=voiceStatus.folder;
       const state=(text,cls='')=>`<span class="v-state ${cls}">${text}</span>`;
       if(m.state==='ready'){
-        box.innerHTML=`<div class="row"><span>Speech model</span>${state('Ready','ok')}</div><p>${voiceBackend()==='local'?'In use for voice typing.':'Choose Local above to use it.'}</p><button type="button" data-do="remove">Delete model</button>`;
+        box.innerHTML=`<div class="row"><span>Speech model</span>${state('Ready','ok')}</div><p>${voiceBackend()!=='local'?'Choose Local above to use it.':voiceFile()?'Not in use: another model is chosen below.':'In use for voice typing.'}</p><button type="button" data-do="remove">Delete model</button>`;
         if(before==='downloading')toast(voiceBackend()==='local'?'Local voice typing is ready':'The speech model is ready. Choose Local to use it.',false,5000);
       }else if(m.state==='downloading'){
         const pct=m.bytes?m.done/m.bytes*100:0;
@@ -2494,6 +2556,41 @@
       const act={download:()=>refreshVoiceModel('model','POST'),cancel:()=>refreshVoiceModel('model/cancel','POST'),
         remove:()=>{if(confirm('Delete the speech model? Local voice typing will need the download again.'))refreshVoiceModel('model','DELETE')}};
       box.querySelectorAll('[data-do]').forEach(b=>b.onclick=act[b.dataset.do]);
+      showAddedFiles(wasAdding);
+    }
+
+    // Models the user added, and the one arriving by link.
+    function showAddedFiles(wasAdding){
+      const {files,adding:a}=voiceStatus;
+      let box=$('voiceFiles');
+      if(!box){box=document.createElement('div');box.id='voiceFiles';box.className='v-model';$('voiceModel').after(box)}
+      const arriving=a&&a.state!=='ready';
+      box.classList.toggle('hidden',!files.length&&!arriving);
+      const chosen=voiceFile();
+      const option=(v,t)=>`<option value="${esc(v)}"${v===chosen?' selected':''}>${esc(t)}</option>`;
+      const pct=arriving&&a.bytes?Math.floor((a.done||0)/a.bytes*100):0;
+      box.innerHTML=(files.length?`<div class="row" style="margin-bottom:8px"><span>Model to use with Local</span></div><select id="voiceFile" aria-label="Speech model">${option('','Standard: Nemotron 3.5')}${files.map(f=>option(f.name,`${f.name} (${mb(f.bytes)} MB)`)).join('')}</select>${chosen?'<button type="button" data-drop style="margin-top:9px">Delete this model</button>':''}`:'')
+        +(arriving?`<div class="row" style="margin-top:${files.length?12:0}px"><span style="word-break:break-all">${esc(a.name)}</span><span class="v-state${a.error?'':' busy'}">${a.error?'Failed':pct+'%'}</span></div>${a.error?`<div class="err" style="margin:8px 0">${esc(a.error)}</div>`:`<div class="bar"><i style="width:${pct}%"></i></div>`}<button type="button" data-stop>${a.error?'Dismiss':'Cancel'}</button>`:'');
+      const pick=$('voiceFile');
+      if(pick)pick.onchange=()=>{store('ss_voice_file',pick.value);refreshVoiceModel()};
+      const drop=box.querySelector('[data-drop]'), stop=box.querySelector('[data-stop]');
+      if(drop)drop.onclick=()=>{if(confirm(`Delete ${chosen}?`)){store('ss_voice_file',null);refreshVoiceModel('files','DELETE',{name:chosen})}};
+      if(stop)stop.onclick=()=>refreshVoiceModel('files','DELETE',{name:a.name});
+      if(a?.state==='downloading'){clearTimeout(voicePoll);voicePoll=setTimeout(refreshVoiceModel,700)}
+      else if(a?.state==='ready'&&wasAdding==='downloading'){
+        store('ss_voice_file',a.name);
+        toast('The model was added and is chosen for Local',false,5000);
+        refreshVoiceModel();
+      }
+    }
+    async function addVoiceFile(){
+      const input=$('voiceLink'), url=input.value.trim(), button=input.nextElementSibling;
+      if(!url){input.focus();return}
+      button.disabled=true;button.textContent='Checking…';
+      const before=voiceStatus?.adding;
+      await refreshVoiceModel('files','POST',{url});
+      button.disabled=false;button.textContent='Add';
+      if(voiceStatus?.adding&&voiceStatus.adding!==before)input.value='';
     }
 
     // ── Errors ──
@@ -2517,6 +2614,7 @@
     };
     function voiceError(code,detail){
       if(code==='model_missing'){toast('Download the speech model first',false,4000);openSettings('voice');return}
+      if(code==='custom_missing'){toast('Enter the address and model of your speech service first',false,4000);openSettings('voice');return}
       if(code==='unsupported_language')code='language';
       const m=voiceMessages[code];
       toast(m?m(voiceLang()):'Voice typing failed: '+(detail||code),true,6500);
@@ -2576,7 +2674,7 @@
       };
       syncMic();renderDictation(d);focusQuery();
       try{
-        const source=await (d.backend==='local'?localSource:browserSource)(d.lang,on,live);
+        const source=await (d.backend==='browser'?browserSource:serverSource)(d.lang,on,live);
         if(!live()){source?.cancel();return}
         if(!source){endDictation(d);return} // the user closed the dialog
         d.source=source;
@@ -2655,7 +2753,7 @@
     // Loudness 0..1 for the ring, from an RMS value.
     const ringLevel=rms=>Math.max(0,Math.min(1,(20*Math.log10(rms+1e-7)+55)/40));
 
-    // ── Source: Local ──
+    // ── Source: our server ──
     // Runs in the audio thread: any sample rate in, 16 kHz 16-bit pieces of
     // 50 ms out. Windowed-sinc filtering, because plain skipping of samples
     // folds high sounds into the speech range. 160 phases are exact for all
@@ -2710,11 +2808,20 @@
           return true;
         }
       });`;
-    async function localSource(lang,on,live){
-      let status;
-      try{status=voiceStatus=await voiceApi('status')}catch(e){throw voiceFail('connection')}
-      if(status.local.state!=='ready')throw voiceFail('model_missing');
-      if(!localHas(lang))throw voiceFail('language');
+    // Local engine or custom service: both run behind the same WebSocket.
+    async function serverSource(lang,on,live){
+      let start;
+      if(voiceBackend()==='custom'){
+        const base_url=store('ss_custom_url')||'', model=store('ss_custom_model')||'';
+        if(!base_url||!model)throw voiceFail('custom_missing');
+        start={backend:'custom',language:lang,custom:{base_url,model,api_key:store('ss_custom_key')||'',live:store('ss_custom_live')!=='0'}};
+      }else{
+        try{voiceStatus=await voiceApi('status')}catch(e){throw voiceFail('connection')}
+        const model=voiceFile();
+        if(!model&&voiceStatus.local.state!=='ready')throw voiceFail('model_missing');
+        if(!localHas(lang))throw voiceFail('language');
+        start={backend:'local',language:model?lang:localLang(lang),...(model?{model}:{})};
+      }
       let stream, ctx, node, ws, ended=false, loudest=0;
       const release=()=>{stream?.getTracks().forEach(t=>t.stop());if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{})};
       const over=()=>{const was=ended;ended=true;release();return was};
@@ -2747,7 +2854,7 @@
       };
       ws=new WebSocket(apiBase().replace(/^http/,'ws')+'/api/voice');
       ws.onopen=()=>{
-        ws.send(JSON.stringify({type:'start',backend:'local',language:localLang(lang)}));
+        ws.send(JSON.stringify({type:'start',...start}));
         queue.splice(0).forEach(p=>ws.send(p));
       };
       ws.onmessage=({data})=>{
@@ -2925,7 +3032,7 @@
         if(choice==='local'){
           store('ss_voice_backend','local');
           syncVoiceUI();
-          return localSource(chosen,on,live);
+          return serverSource(chosen,on,live);
         }
         if(choice==='install'){
           toast('Downloading the language pack…',false,5000);
@@ -3084,7 +3191,7 @@
     }
 
     // ═══ Improve query ═══
-    // Corrects the text in the box with the user's main AI model and leaves it
+    // Improves the text in the box with the user's main AI model and leaves it
     // there for review. Esc, Ctrl+Z or the same button brings the original back.
     // Names the main AI model from Settings, which is the one that is used.
     function improveModel(){
@@ -3095,7 +3202,7 @@
       improved=v;
       const b=$('improveBtn'), ai=improveModel();
       b.innerHTML=improving?`<span class="spinner" style="display:inline-block;width:13px;height:13px"></span><span>${esc(ai?'Asking '+ai.model+'…':'Improving…')}</span>`:v?`${icon('undo')}<span>Undo</span>`:`${icon('wand')}<span>Improve query</span>`;
-      b.title=improving?'Cancel (Esc)':v?'Bring back the original text (Esc)':(ai?`Fixes typos and punctuation only, using your main AI model: ${ai.full}`:'Fixes typos and punctuation. Needs an AI model: add one in Settings');
+      b.title=improving?'Cancel (Esc)':v?'Bring back the original text (Esc)':(ai?`Corrects and improves your question with your main AI model: ${ai.full}`:'Corrects and improves your question. Needs an AI model: add one in Settings');
       b.setAttribute('aria-label',improving?'Cancel improving':v?'Undo improvement':'Improve query');
       dom.composer.classList.toggle('improving',!!improving);
       dom.queryInput.readOnly=!!improving;
@@ -3136,7 +3243,7 @@
       setImproved(null);
       if(error){toast('Could not improve the text: '+error,true,6500);return}
       if(text===null){dom.queryInput.focus();return}
-      if(text===query){toast('Nothing to fix');dom.queryInput.focus();return}
+      if(text===query){toast('Already a good question');dom.queryInput.focus();return}
       replaceQuery(text);
       setImproved({original});
     }
