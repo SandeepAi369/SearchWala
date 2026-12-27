@@ -175,6 +175,25 @@
     .search-submit svg{width:16px;height:16px;stroke:currentColor}
     .search-submit.searching svg{display:none}
     .search-submit.searching::after{content:"";width:14px;height:14px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
+    /* The mirror shows live dictation behind a transparent textarea, so words that may still change can be dimmed. */
+    .query-wrap{position:relative;flex:1;min-width:0;display:flex}
+    .query-mirror{position:absolute;inset:0;padding:8px 0;overflow:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;color:var(--ink);font-size:15px;line-height:22px;visibility:hidden}
+    .query-mirror .v-new{animation:fadeIn .28s both}
+    .query-mirror .v-tail{opacity:.5}
+    .composer.dictating .query-mirror{visibility:visible}
+    .composer.dictating .search-input{color:transparent;caret-color:var(--accent)}
+    .composer.improving .search-input{opacity:.55}
+    .mic-btn{--lvl:0;position:relative;flex-shrink:0;width:36px;height:36px;margin-bottom:2px;border:1px solid var(--border);border-radius:11px;display:grid;place-items:center;cursor:pointer;color:var(--ink-2);background:var(--surface-2);transition:background .15s,color .15s,border-color .15s}
+    .mic-btn:hover{color:var(--ink);background:var(--surface-3);border-color:var(--border-2)}
+    .mic-btn svg{width:17px;height:17px;position:relative}
+    .mic-btn.on{color:var(--accent-ink);background:var(--accent);border-color:transparent}
+    .mic-btn.on::before{content:"";position:absolute;inset:-1px;border-radius:12px;box-shadow:0 0 0 calc(2px + var(--lvl)*8px) color-mix(in srgb,var(--accent) 32%,transparent);transition:box-shadow .09s linear}
+    .mic-btn.pulse::before{animation:pulse 1.4s ease-in-out infinite;--lvl:.35}
+    .mic-btn.wait{color:var(--accent);background:var(--accent-bg)}
+    .mic-btn.wait svg{animation:pulse 1.1s ease-in-out infinite}
+    .chip-btn:disabled{opacity:.45;cursor:default}
+    #improveBtn svg{color:var(--accent)}
+    .menu-item:disabled{opacity:.45;cursor:default;background:transparent}
     #stopBtn{display:none;height:34px;padding:0 11px;margin-bottom:3px;border-radius:10px;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);border:1px solid color-mix(in srgb,var(--bad) 32%,transparent);flex-shrink:0}
     #stopBtn.visible{display:inline-flex;align-items:center;gap:5px}
     #stopBtn:hover{background:color-mix(in srgb,var(--bad) 20%,transparent)}
@@ -249,11 +268,14 @@
     @container center (max-width:340px){
       .brand{font-size:0;gap:0;padding:3px}
     }
+    @container composer (max-width:640px){
+      #improveBtn span,.mem-chip .mem-word{display:none}
+    }
     @container composer (max-width:440px){
       .composer-foot{padding:6px 8px 8px 8px;gap:4px}
       .foot-left{gap:4px}
       .picker-btn,.chip-btn,.mem-chip{padding:0 8px;gap:4px;font-size:12px;height:28px}
-      .mem-chip .mem-word{display:none}
+      .mem-chip .mem-word,#catLabelBtn,#voiceLangBtn>svg:first-child{display:none}
       .dropdown{position:static}
       .menu,.menu.menu-left{left:6px;right:6px;min-width:0;max-width:none;bottom:calc(100% + 8px)}
     }
@@ -400,6 +422,26 @@
     .check-row{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-size:13.5px;color:var(--ink-2);cursor:pointer}
     .check-row input{width:16px;height:16px;accent-color:var(--accent)}
     .btn-fetch{height:24px;padding:0 9px;border-radius:7px;border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);background:var(--accent-bg);color:var(--accent);font-size:11.5px;cursor:pointer}
+    .v-opt{display:flex;gap:10px;padding:11px 12px;margin-bottom:8px;border:1px solid var(--border-2);border-radius:12px;background:var(--surface);cursor:pointer;transition:border-color .15s,background .15s}
+    .v-opt:has(input:checked){border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--accent-bg)}
+    .v-opt input{margin-top:2px;width:16px;height:16px;flex-shrink:0;accent-color:var(--accent)}
+    .v-opt b{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600;color:var(--ink)}
+    .v-opt small{display:block;margin-top:3px;font-size:12px;line-height:1.45;color:var(--muted)}
+    .v-model{margin:0 0 14px;padding:11px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);font-size:12.5px;color:var(--ink-2)}
+    .v-model .row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .v-model .bar{height:6px;margin:9px 0 2px;border-radius:6px;overflow:hidden;background:var(--surface-3)}
+    .v-model .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s linear}
+    .v-model .err{margin-bottom:8px;color:var(--bad)}
+    .v-model button,.link-btn{border:none;background:none;color:var(--accent);font-size:12.5px;font-weight:600;cursor:pointer;padding:0}
+    .v-model .btn-primary{height:34px;padding:0 14px;color:var(--accent-ink);background:var(--accent)}
+    #voiceDialog{margin:auto;width:min(440px,calc(100vw - 32px));padding:20px;border:1px solid var(--border-2);border-radius:18px;background:var(--bg-2);color:var(--ink);box-shadow:var(--shadow-lg)}
+    #voiceDialog::backdrop{background:rgba(3,6,12,.55);backdrop-filter:blur(3px)}
+    #voiceDialog h2{font-size:16px;margin-bottom:6px}
+    #voiceDialog p{font-size:13px;line-height:1.5;color:var(--muted);margin-bottom:14px}
+    .v-choice{display:block;width:100%;text-align:left;padding:12px 14px;margin-bottom:8px;border:1px solid var(--border-2);border-radius:12px;background:var(--surface);color:var(--ink);cursor:pointer;font-family:inherit}
+    .v-choice:hover,.v-choice:focus-visible{border-color:var(--accent);background:var(--accent-bg);outline:none}
+    .v-choice b{display:flex;align-items:center;gap:7px;font-size:13.5px}
+    .v-choice small{display:block;margin-top:3px;font-size:12px;line-height:1.45;color:var(--muted)}
     .drawer-foot{padding:14px 18px;border-top:1px solid var(--border)}
     .btn-primary,.modal-btn-primary{height:40px;padding:0 18px;border:none;border-radius:11px;background:var(--accent);color:var(--accent-ink);font-size:13.5px;font-weight:600;cursor:pointer;transition:filter .15s}
     .btn-primary:hover,.modal-btn-primary:hover{filter:brightness(1.08)}
@@ -417,6 +459,9 @@
   <!-- SVG icon sprite -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
+    <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M13 7l4 4M18 3v4M16 5h4M7 4v3M5.5 5.5h3M19 14v3M17.5 15.5h3"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
     <symbol id="i-auto" viewBox="0 0 24 24"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></symbol>
     <symbol id="i-fast" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
@@ -543,8 +588,12 @@
 
           <div class="composer" id="composer">
             <div class="search-row">
-              <textarea id="queryInput" class="search-input" rows="1" placeholder="Ask anything…" autocomplete="off" spellcheck="false" autofocus aria-label="Search query" enterkeyhint="search"></textarea>
+              <div class="query-wrap">
+                <div id="queryMirror" class="query-mirror" aria-hidden="true"></div>
+                <textarea id="queryInput" class="search-input" rows="1" placeholder="Ask anything…" autocomplete="off" spellcheck="false" autofocus aria-label="Search query" enterkeyhint="search"></textarea>
+              </div>
               <button id="stopBtn" type="button" title="Stop this search (Esc)"><svg class="i"><use href="#i-stop"/></svg><span>Stop</span></button>
+              <button id="micBtn" class="mic-btn" type="button" onclick="toggleDictation()" aria-pressed="false" aria-label="Voice typing" title="Voice typing (Ctrl+Shift+Space)"><svg class="i"><use href="#i-mic"/></svg></button>
               <button id="runBtn" class="search-submit" onclick="runSearch()" title="Search (Enter)" aria-label="Search"><svg class="i"><use href="#i-send"/></svg></button>
             </div>
             <div class="composer-foot">
@@ -582,6 +631,11 @@
                 </div>
               </div>
               <div class="foot-right">
+                <button id="improveBtn" class="chip-btn" type="button" onclick="improveQuery()" title="Fix voice-typing mistakes and sharpen the question with your AI model" aria-label="Improve query" disabled><svg class="i"><use href="#i-wand"/></svg><span>Improve query</span></button>
+                <div class="dropdown voice-dropdown">
+                  <button id="voiceLangBtn" class="chip-btn" type="button" onclick="toggleVoiceMenu()" title="Voice typing language" aria-haspopup="listbox" aria-expanded="false"><svg class="i"><use href="#i-mic"/></svg><span id="voiceLangLabel">English</span><svg class="i chev"><use href="#i-chev"/></svg></button>
+                  <div id="voiceMenu" class="menu hidden" role="listbox" aria-label="Voice typing language"></div>
+                </div>
                 <button id="memChip" class="mem-chip" type="button" onclick="openSettings('memory')" title="Conversation memory: what the AI sees from earlier in this chat"><svg class="i"><use href="#i-brain"/></svg><span id="memLabel"><span class="mem-word">Memory </span><span>10</span></span></button>
               </div>
             </div>
@@ -655,6 +709,14 @@
         <input id="maxResults" type="number" value="" min="3" max="300" placeholder="Let each mode decide" />
         <div class="hint">Leave blank: Fast reads ~10 pages, Deep ~150.</div>
       </div>
+      <div class="section-label" style="margin-top:20px" id="voiceSection">Voice typing</div>
+      <label class="v-opt"><input type="radio" name="voiceBackend" value="browser" checked /><span><b>Browser <span class="tag">Default</span></b><small>Nothing to download. If your browser can't do it on this device, your voice goes to the browser's maker. You are asked before that happens.</small></span></label>
+      <label class="v-opt"><input type="radio" name="voiceBackend" value="local" /><span><b>Local <span class="tag accent">Recommended</span></b><small>Private: your voice never leaves this computer. One 560 MB download, and about 700 MB of memory while in use.</small></span></label>
+      <div id="voiceModel" class="v-model hidden" aria-live="polite"></div>
+      <div class="field"><label for="voiceLang">Language you speak</label><select id="voiceLang"></select></div>
+      <label class="check-row"><input id="voiceAutoSearch" type="checkbox" /> Search as soon as I stop the microphone</label>
+      <div class="field"><div class="hint" style="margin:0 0 0 26px">Off: the text waits in the box until you press Enter.</div></div>
+      <button id="voiceConsentReset" class="link-btn hidden" type="button" onclick="resetVoiceConsent()">Ask me again before using my browser's online speech service</button>
       <div class="section-label" style="margin-top:20px" id="memorySection">Conversations</div>
       <label class="check-row"><input id="saveChats" type="checkbox" checked onchange="setSaving(this.checked)" /> Save my chats on this machine</label>
       <div class="field"><div class="hint" style="margin:0 0 10px 26px">Every question and answer is kept so you can reopen it later. Turning this off stops new saving; nothing is deleted.</div></div>
@@ -680,6 +742,7 @@
     <div class="drawer-foot"><button class="btn-primary" style="width:100%" onclick="saveSettings();closeSettings();toast('Settings saved')">Save</button></div>
   </div>
 
+  <dialog id="voiceDialog" aria-labelledby="voiceDialogTitle"></dialog>
   <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script>
@@ -783,11 +846,11 @@
     function favicon(url){return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain(url))}&sz=32`}
     function icon(name){return `<svg class="i"><use href="#i-${name}"/></svg>`}
 
-    function toast(msg,isErr){
+    function toast(msg,isErr,ms=2400){
       const t=document.createElement('div');
       t.className='toast'+(isErr?' err':'');t.textContent=msg;
       $('toasts').appendChild(t);
-      setTimeout(()=>{t.style.transition='opacity .3s';t.style.opacity='0';setTimeout(()=>t.remove(),300)},2400);
+      setTimeout(()=>{t.style.transition='opacity .3s';t.style.opacity='0';setTimeout(()=>t.remove(),300)},ms);
     }
 
     function apiBase(){
@@ -823,7 +886,9 @@
     // ═══ Settings ═══
     function openSettings(section){
       dom.drawerOverlay.classList.remove('hidden');dom.settingsDrawer.classList.remove('hidden');
-      if(section==='memory')setTimeout(()=>$('memorySection').scrollIntoView({block:'start',behavior:'smooth'}),60);
+      const target={memory:'memorySection',voice:'voiceSection'}[section];
+      if(target)setTimeout(()=>$(target).scrollIntoView({block:'start',behavior:'smooth'}),60);
+      refreshVoiceModel();
     }
     function closeSettings(){dom.drawerOverlay.classList.add('hidden');dom.settingsDrawer.classList.add('hidden')}
     function saveSettings(){
@@ -998,6 +1063,7 @@
     // Close menus on click outside
     document.addEventListener('click',e=>{
       if(!e.target.closest('.mode-dropdown')){$('modeMenu').classList.add('hidden');dom.modePickerBtn?.setAttribute('aria-expanded','false')}
+      if(!e.target.closest('.voice-dropdown'))toggleVoiceMenu(false);
       if(!e.target.closest('.category-dropdown')){$('categoryMenu').classList.add('hidden');dom.categoryBtn?.setAttribute('aria-expanded','false')}
     });
 
@@ -1140,6 +1206,7 @@
     }
 
     function newChat(){
+      cancelDictation();
       ttsReset();
       // A running search keeps going on the server and is saved to its chat.
       if(inflight){inflight.abort();endRequest();setSearchingUI(false);stopStatus()}
@@ -1158,7 +1225,7 @@
       syncPanelBackdrops();
       syncModeUI();
       dom.queryInput.value='';
-      autosizeQuery();
+      setImproved(null);
       renderChatList();
       closeSidebarOnMobile();
       dom.queryInput.focus();
@@ -2145,13 +2212,24 @@
       }
     }
 
+    // The AI model from Settings as the API expects it, or null if incomplete.
+    function llmSettings(){
+      const provider=dom.provider.value, api_key=dom.apiKey.value.trim(), model=dom.modelInput.value.trim();
+      const base_url=dom.baseUrl.value.trim()||(presets[provider]||{}).base||'';
+      if(!model||(!api_key&&!isLocalModel(provider,base_url)))return null;
+      return {provider,api_key,model,base_url};
+    }
+
     async function runSearch(){
+      // Searching while the mic is on: finish the last words first.
+      if(dictation){dictation.submit=true;stopDictation();return}
+      if(improving)return;
       // Line breaks (Shift+Enter, pasted text) are layout, not query syntax.
       const query=dom.queryInput.value.replace(/\s+/g,' ').trim();
       if(!query)return;
       // The query is shown as the results heading; clear the box for the next one.
       dom.queryInput.value='';
-      autosizeQuery();
+      setImproved(null);
       clearTimeout(chatPoll);
 
       // The previous answer of this chat moves up into the thread.
@@ -2180,12 +2258,9 @@
       startStatus();
       updateStatus(modeStatus[effectiveFocus]||modeStatus.auto);
 
-      const prov=dom.provider.value;
-      const key=dom.apiKey.value.trim();
-      const model=dom.modelInput.value.trim();
-      const base=dom.baseUrl.value.trim()||(presets[prov]||{}).base||'';
       const useLlm=dom.enableLlm.checked;
-      const llmConfigured=useLlm&&!!model&&(!!key||isLocalModel(prov,base));
+      const llm=useLlm?llmSettings():null;
+      const llmConfigured=!!llm;
 
       // Each mode sizes itself on the server. "Max sources" is only sent when
       // the user set it explicitly; the server clamps it to the mode's range.
@@ -2198,7 +2273,7 @@
       // Memory off: the AI sees only this question. The chat is saved either way.
       payload.memory_turns=dom.memoryOn.checked?memoryTurnsValue():0;
       if(llmConfigured){
-        payload.llm={provider:prov,api_key:key,model,base_url:base,timeout_ms:modeTimeoutMs[effectiveFocus]||60000};
+        payload.llm={...llm,timeout_ms:modeTimeoutMs[effectiveFocus]||60000};
         const cw=parseInt(dom.contextWindow.value,10);
         if(cw>=2000)payload.llm.context_window=cw;
       }
@@ -2244,7 +2319,7 @@
       el.style.height=Math.min(el.scrollHeight,max)+'px';
       el.style.overflowY=el.scrollHeight>max?'auto':'hidden';
     }
-    dom.queryInput.addEventListener('input',autosizeQuery);
+    dom.queryInput.addEventListener('input',()=>{autosizeQuery();onQueryEdited()});
     window.addEventListener('resize',autosizeQuery);
 
     // Scroll-sync Right Sources sidebar with the turn currently in view, and allow clicking a turn when multiple short turns share the screen.
@@ -2276,6 +2351,577 @@
       if(e.target.closest('a.cite'))dom.sideList.querySelectorAll('.src-card.hl-focus').forEach(el=>el.classList.remove('hl-focus'));
     });
 
+    // ═══ Voice typing ═══
+    // One mic button, two sources. Browser: the page's own SpeechRecognition.
+    // Local: SearchWala's engine over a WebSocket. Both report through the same
+    // four callbacks (onReady, onText, onEnd, onError), so the text box does
+    // not know which one is running. A source never switches to the other by
+    // itself: where the voice goes is the user's choice.
+    const VOICE_LANGS=[
+      ['hi-IN','Hindi','हिन्दी'],['en-IN','English (India)','English (IN)'],['en-US','English (US)','English'],['en-GB','English (UK)','English (UK)'],
+      ['bn-IN','Bengali','বাংলা'],['te-IN','Telugu','తెలుగు'],['mr-IN','Marathi','मराठी'],['ta-IN','Tamil','தமிழ்'],['gu-IN','Gujarati','ગુજરાતી'],
+      ['kn-IN','Kannada','ಕನ್ನಡ'],['ml-IN','Malayalam','മലയാളം'],['pa-IN','Punjabi','ਪੰਜਾਬੀ'],['ur-IN','Urdu','اردو'],
+      ['ar-AR','Arabic','العربية'],['bg-BG','Bulgarian','Български'],['zh-CN','Chinese (Mandarin)','中文'],['hr-HR','Croatian','Hrvatski'],['cs-CZ','Czech','Čeština'],
+      ['da-DK','Danish','Dansk'],['nl-NL','Dutch','Nederlands'],['et-EE','Estonian','Eesti'],['fi-FI','Finnish','Suomi'],['fr-FR','French','Français'],
+      ['fr-CA','French (Canada)','Français (CA)'],['de-DE','German','Deutsch'],['hu-HU','Hungarian','Magyar'],['it-IT','Italian','Italiano'],['ja-JP','Japanese','日本語'],
+      ['ko-KR','Korean','한국어'],['nb-NO','Norwegian','Norsk'],['pl-PL','Polish','Polski'],['pt-BR','Portuguese (Brazil)','Português'],['pt-PT','Portuguese (Portugal)','Português (PT)'],
+      ['ro-RO','Romanian','Română'],['ru-RU','Russian','Русский'],['sk-SK','Slovak','Slovenčina'],['es-ES','Spanish','Español'],['es-US','Spanish (US)','Español (US)'],
+      ['sv-SE','Swedish','Svenska'],['tr-TR','Turkish','Türkçe'],['uk-UA','Ukrainian','Українська'],['vi-VN','Vietnamese','Tiếng Việt'],
+    ];
+    // The local model has no separate Indian English; US English covers it.
+    const LOCAL_LANG_ALIAS={'en-IN':'en-US'};
+    const VOICE_SILENCE_MS=60000, VOICE_MAX_MS=600000;
+    const SpeechRec=window.SpeechRecognition||window.webkitSpeechRecognition;
+    let voiceStatus=null;      // last /api/voice/status answer
+    let voicePoll=null;
+    let dictation=null;        // the recording in progress
+    let improving=null;        // AbortController of a running Improve request
+    let improved=null;         // {original} while the improvement can be undone
+    let writingQuery=false;    // our own edits must not count as the user's
+
+    const store=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(_){return null}};
+    const voiceBackend=()=>store('ss_voice_backend')==='local'?'local':'browser';
+    const voiceLang=()=>{
+      const known=c=>VOICE_LANGS.some(l=>l[0]===c);
+      const saved=store('ss_voice_lang');
+      if(known(saved))return saved;
+      for(const l of navigator.languages||[]){
+        if(known(l))return l;
+        const same=VOICE_LANGS.find(v=>v[0].split('-')[0]===l.split('-')[0]);
+        if(same)return same[0];
+      }
+      return 'en-US';
+    };
+    const langInfo=c=>VOICE_LANGS.find(l=>l[0]===c)||['en-US','English (US)','English'];
+    const localLang=c=>LOCAL_LANG_ALIAS[c]||c;
+    const localHas=c=>!voiceStatus?.languages||voiceStatus.languages.includes(localLang(c));
+
+    function initVoice(){
+      const sel=$('voiceLang');
+      sel.innerHTML=VOICE_LANGS.map(([c,n,own])=>`<option value="${c}">${esc(n)}${own!==n?' · '+esc(own):''}</option>`).join('');
+      sel.onchange=()=>setVoiceLang(sel.value);
+      document.querySelectorAll('[name=voiceBackend]').forEach(i=>{
+        i.checked=i.value===voiceBackend();
+        i.onchange=()=>{store('ss_voice_backend',i.value);syncVoiceUI();refreshVoiceModel()};
+      });
+      $('voiceAutoSearch').checked=store('ss_voice_auto')==='1';
+      $('voiceAutoSearch').onchange=e=>store('ss_voice_auto',e.target.checked?'1':'0');
+      syncVoiceUI();
+      queryTextChanged();
+      if(voiceBackend()==='local')refreshVoiceModel();
+    }
+    function setVoiceLang(code){
+      store('ss_voice_lang',code);
+      toggleVoiceMenu(false);
+      syncVoiceUI();
+      // A running recording keeps its language; restart it in the new one.
+      if(dictation)stopDictation().then(()=>startDictation());
+    }
+    function syncVoiceUI(){
+      const code=voiceLang();
+      $('voiceLang').value=code;
+      $('voiceLangLabel').textContent=langInfo(code)[2];
+      $('voiceModel').classList.toggle('hidden',voiceBackend()!=='local');
+      $('voiceConsentReset').classList.toggle('hidden',store('ss_voice_consent')!=='1');
+    }
+    function toggleVoiceMenu(open){
+      const menu=$('voiceMenu');
+      open=open??menu.classList.contains('hidden');
+      if(open){
+        const local=voiceBackend()==='local';
+        menu.innerHTML=VOICE_LANGS.map(([c,n,own])=>{
+          const off=local&&!localHas(c);
+          return `<button class="menu-item${c===voiceLang()?' active':''}" type="button" role="option" data-lang="${c}"${off?' disabled':''}><span class="m-body">${esc(own)}<small>${esc(n)}${off?' · Browser option only':''}</small></span><svg class="i m-check"><use href="#i-check"/></svg></button>`;
+        }).join('')+'<div class="menu-sep"></div><button class="menu-item" type="button" data-settings><svg class="i"><use href="#i-settings"/></svg><span class="m-body">Voice settings</span></button>';
+        menu.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>setVoiceLang(b.dataset.lang));
+        menu.querySelector('[data-settings]').onclick=()=>{toggleVoiceMenu(false);openSettings('voice')};
+        $('modeMenu').classList.add('hidden');$('categoryMenu').classList.add('hidden');
+      }
+      menu.classList.toggle('hidden',!open);
+      $('voiceLangBtn').setAttribute('aria-expanded',open?'true':'false');
+      if(open)menu.querySelector('.active')?.scrollIntoView({block:'nearest'});
+    }
+
+    // ── Local model download ──
+    const mb=n=>Math.round(n/1e6);
+    async function voiceApi(path,method='GET'){
+      const res=await fetch(apiBase()+'/api/voice/'+path,{method});
+      const data=await res.json().catch(()=>({}));
+      if(!res.ok)throw new Error(data.error||'the server answered '+res.status);
+      return data;
+    }
+    async function refreshVoiceModel(path='status',method='GET'){
+      clearTimeout(voicePoll);
+      const before=voiceStatus?.local?.state;
+      try{voiceStatus=await voiceApi(path,method)}
+      catch(e){
+        if(path!=='status')toast(e.message,true);
+        else if(before==='downloading')voicePoll=setTimeout(refreshVoiceModel,2000);
+        return;
+      }
+      const m=voiceStatus.local, box=$('voiceModel');
+      if(m.state==='ready'){
+        box.innerHTML='<div class="row"><span>✓ Speech model ready</span><button type="button" data-do="remove">Delete model</button></div>';
+        if(before==='downloading')toast('Local voice typing is ready');
+      }else if(m.state==='downloading'){
+        const pct=m.bytes?m.done/m.bytes*100:0;
+        // Update in place so the bar moves smoothly.
+        if(!box.querySelector('.bar'))box.innerHTML='<div class="row"><span class="txt"></span><button type="button" data-do="cancel">Pause</button></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>';
+        box.querySelector('.txt').textContent=pct>=100?'Checking the file…':`Downloading ${mb(m.done)} of ${mb(m.bytes)} MB (${Math.floor(pct)}%)`;
+        box.querySelector('.bar i').style.width=pct+'%';
+        box.querySelector('.bar').setAttribute('aria-valuenow',Math.floor(pct));
+        voicePoll=setTimeout(refreshVoiceModel,500);
+      }else{
+        box.innerHTML=(m.error?`<div class="err">Download failed: ${esc(m.error)}</div>`:'')+`<div class="row"><span>Speech model, ${mb(m.bytes)} MB</span><button type="button" class="btn-primary" data-do="download">${m.error?'Try again':'Download'}</button></div>`;
+        if(m.error&&before==='downloading')toast('The speech model could not be downloaded',true);
+      }
+      const act={download:()=>refreshVoiceModel('model','POST'),cancel:()=>refreshVoiceModel('model/cancel','POST'),
+        remove:()=>{if(confirm('Delete the speech model? Local voice typing will need the download again.'))refreshVoiceModel('model','DELETE')}};
+      box.querySelectorAll('[data-do]').forEach(b=>b.onclick=act[b.dataset.do]);
+    }
+
+    // ── Errors ──
+    const voiceMessages={
+      insecure:()=>`The microphone only works on https or localhost. On the computer running SearchWala, open http://localhost:${location.port||80}`,
+      denied:()=>'Microphone access is blocked. Allow it from the icon in the address bar, then try again.',
+      no_mic:()=>'No microphone was found. Connect one and try again.',
+      mic_busy:()=>'The microphone could not be opened. Another app may be using it.',
+      mic_lost:()=>'The microphone was disconnected.',
+      silent:()=>'No sound is coming from the microphone. Check that it is not muted and that the right one is selected.',
+      no_words:()=>'No speech was recognized.',
+      unsupported:()=>'This browser has no speech recognition. Choose Local in Settings, Voice typing.',
+      network:()=>'The browser could not reach its speech service. Some browsers block it. Try Local in Settings, Voice typing.',
+      not_allowed:()=>'The browser refused to start speech recognition. Try Local in Settings, Voice typing.',
+      language:l=>`${langInfo(l)[1]} is not available with this voice option. Choose another language or voice option.`,
+      pack:()=>'The language pack could not be downloaded.',
+      connection:()=>'The connection to SearchWala was lost. Is it still running?',
+      busy:()=>'Voice typing is already running, perhaps in another tab.',
+      silence:()=>'Voice typing stopped after a minute without new words.',
+      limit:()=>'Voice typing stopped at its 10 minute limit.',
+    };
+    function voiceError(code,detail){
+      if(code==='model_missing'){toast('Download the speech model first',false,4000);openSettings('voice');return}
+      if(code==='unsupported_language')code='language';
+      const m=voiceMessages[code];
+      toast(m?m(voiceLang()):'Voice typing failed: '+(detail||code),true,6500);
+    }
+    const voiceFail=(code,detail)=>Object.assign(new Error(detail||code),{code});
+    const micFail=e=>voiceFail({NotAllowedError:'denied',SecurityError:'denied',NotFoundError:'no_mic',OverconstrainedError:'no_mic',NotReadableError:'mic_busy',AbortError:'mic_busy'}[e?.name]||'mic_busy',e?.message);
+
+    // ── Dictation into the box ──
+    // Joins two pieces of text with a space unless one is already there or
+    // the next piece starts with punctuation.
+    function glue(a,b){
+      if(!a||!b||/\s$/.test(a)||/^[\s.,!?;:।)\]]/.test(b))return a+b;
+      return a+' '+b;
+    }
+    function writeQuery(text,caret){
+      writingQuery=true;
+      dom.queryInput.value=text;
+      if(caret!==undefined)dom.queryInput.setSelectionRange(caret,caret);
+      writingQuery=false;
+      queryTextChanged();
+    }
+    function queryTextChanged(){
+      autosizeQuery();
+      const b=$('improveBtn');
+      b.disabled=!improving&&!dom.queryInput.value.trim();
+    }
+    // Called for every input event; ignores edits made by the page itself.
+    function onQueryEdited(){
+      queryTextChanged();
+      if(writingQuery)return;
+      setImproved(null);
+      // Typing takes over: keep what is in the box and stop listening.
+      if(dictation){const d=dictation;endDictation(d);d.source?.cancel()}
+    }
+    // Back to the box, so Enter searches instead of pressing the mic button
+    // again. Not on touch screens, where it would open the keyboard.
+    const focusQuery=()=>{if(!matchMedia('(pointer:coarse)').matches)dom.queryInput.focus()};
+    function toggleDictation(){dictation?stopDictation():startDictation()}
+
+    async function startDictation(){
+      if(dictation||improving)return;
+      if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){voiceError('insecure');return}
+      ttsReset(); // do not transcribe our own voice
+      setImproved(null);
+      const el=dom.queryInput, original=el.value;
+      const d=dictation={original,before:original.slice(0,el.selectionStart),after:original.slice(el.selectionEnd),
+        committed:'',tail:'',shown:0,state:'starting',lang:voiceLang(),backend:voiceBackend(),done:null};
+      d.finished=new Promise(r=>d.done=r);
+      const live=()=>dictation===d;
+      const on={
+        ready(){if(live()&&d.state==='starting'){d.state='listening';syncMic()}},
+        text(committed,tail){if(live()){d.committed=committed;d.tail=tail;renderDictation(d)}},
+        level(v){if(live())$('micBtn').style.setProperty('--lvl',v.toFixed(2))},
+        end(text,reason){if(live())finishDictation(d,text,reason)},
+        error(code,detail){if(live()){const s=d.source;finishDictation(d,null,'error');s?.cancel();voiceError(code,detail)}},
+      };
+      syncMic();renderDictation(d);focusQuery();
+      try{
+        const source=await (d.backend==='local'?localSource:browserSource)(d.lang,on,live);
+        if(!live()){source?.cancel();return}
+        if(!source){endDictation(d);return} // the user closed the dialog
+        d.source=source;
+        if(d.state==='stopping')source.stop();
+      }catch(e){
+        if(!live())return;
+        endDictation(d);
+        voiceError(e.code||'failed',e.message);
+      }
+    }
+    // Ask the source for the last words. Resolves once the box is final.
+    function stopDictation(){
+      const d=dictation;
+      if(!d)return Promise.resolve();
+      if(d.state!=='stopping'){
+        d.state='stopping';syncMic();
+        d.source?.stop();
+        setTimeout(()=>{if(dictation===d){finishDictation(d,null,'stopped');d.source?.cancel()}},20000); // the first use may still be loading the model
+      }
+      return d.finished;
+    }
+    // Esc: stop listening and put the box back as it was.
+    function cancelDictation(){
+      const d=dictation;
+      if(!d)return;
+      endDictation(d);
+      d.source?.cancel();
+      writeQuery(d.original,d.before.length);
+    }
+    // `text` is the final transcript, or null to keep what is shown.
+    function finishDictation(d,text,reason){
+      if(text!==null){d.committed=text;d.tail=''}
+      renderDictation(d);
+      const spoke=!!(d.committed+d.tail).trim();
+      if(!spoke)writeQuery(d.original,d.before.length);
+      endDictation(d);
+      if(reason==='silence'||reason==='limit')toast(voiceMessages[reason](),false,5000);
+      else if(reason==='stopped'&&!spoke&&!d.submit)toast(voiceMessages.no_words());
+      const auto=reason==='stopped'&&spoke&&store('ss_voice_auto')==='1';
+      if((d.submit&&reason!=='error')||auto)runSearch();
+    }
+    function endDictation(d){
+      if(dictation===d)dictation=null;
+      syncMic();
+      focusQuery();
+      d.done();
+    }
+    function renderDictation(d){
+      const said=(d.committed+d.tail).trimStart(), tail=Math.min(d.tail.length,said.length);
+      const head=said?glue(d.before,said):d.before;
+      const lead=head.length-said.length;
+      const full=said?glue(head,d.after):d.before+d.after;
+      writeQuery(full,head.length);
+      // Mirror: earlier text, newest words fading in, unsettled words dimmed.
+      const settled=said.slice(0,said.length-tail), from=Math.min(d.shown,settled.length);
+      const m=$('queryMirror');
+      m.innerHTML=esc(full.slice(0,lead)+settled.slice(0,from))+(settled.length>from?`<span class="v-new">${esc(settled.slice(from))}</span>`:'')
+        +(tail?`<span class="v-tail">${esc(said.slice(-tail))}</span>`:'')+esc(full.slice(head.length));
+      d.shown=said.length; // dimmed words were visible already; settling must not hide them
+      m.style.right=(dom.queryInput.offsetWidth-dom.queryInput.clientWidth)+'px';
+      dom.queryInput.scrollTop=d.after?dom.queryInput.scrollTop:dom.queryInput.scrollHeight;
+      m.scrollTop=dom.queryInput.scrollTop;
+    }
+    dom.queryInput.addEventListener('scroll',()=>{$('queryMirror').scrollTop=dom.queryInput.scrollTop});
+    function syncMic(){
+      const s=dictation?.state, b=$('micBtn');
+      b.classList.toggle('on',s==='listening');
+      b.classList.toggle('wait',s==='starting'||s==='stopping');
+      b.setAttribute('aria-pressed',s?'true':'false');
+      b.title=s?'Stop and keep the text (Esc to discard)':'Voice typing (Ctrl+Shift+Space)';
+      if(!s){b.style.setProperty('--lvl',0);b.classList.remove('pulse')}
+      dom.composer.classList.toggle('dictating',!!s);
+      if(s)dom.queryInput.placeholder={starting:'Starting the microphone…',listening:'Listening… speak now',stopping:'Finishing…'}[s];
+      else syncModeUI();
+    }
+    // Loudness 0..1 for the ring, from an RMS value.
+    const ringLevel=rms=>Math.max(0,Math.min(1,(20*Math.log10(rms+1e-7)+55)/40));
+
+    // ── Source: Local ──
+    // Runs in the audio thread: any sample rate in, 16 kHz 16-bit pieces of
+    // 50 ms out. Windowed-sinc filtering, because plain skipping of samples
+    // folds high sounds into the speech range. 160 phases are exact for all
+    // common rates, 44.1 kHz included.
+    const MIC_WORKLET=`
+      const PHASES=160, OUT=16000, PIECE=800;
+      registerProcessor('mic',class extends AudioWorkletProcessor{
+        constructor(){
+          super();
+          this.step=sampleRate/OUT;
+          const cut=Math.min(1,1/this.step)*.94, half=this.half=Math.ceil(16*Math.max(1,this.step));
+          this.taps=Array.from({length:PHASES},(_,p)=>{
+            const t=Float32Array.from({length:2*half},(_,i)=>{
+              const x=i-half+1-p/PHASES, w=x/half;
+              if(Math.abs(w)>=1)return 0;
+              const sinc=x===0?cut:Math.sin(Math.PI*cut*x)/(Math.PI*x);
+              return sinc*(.42+.5*Math.cos(Math.PI*w)+.08*Math.cos(2*Math.PI*w));
+            });
+            const sum=t.reduce((a,b)=>a+b,0);
+            return t.map(v=>v/sum);
+          });
+          this.buf=new Float32Array(half); this.pos=half-1;
+          this.out=new Int16Array(PIECE); this.n=0; this.sq=0; this.live=true;
+          this.port.onmessage=()=>{this.emit();this.port.postMessage({done:true});this.live=false};
+        }
+        emit(){
+          if(!this.n)return;
+          const pcm=this.out.slice(0,this.n).buffer;
+          this.port.postMessage({pcm,rms:Math.sqrt(this.sq/this.n)},[pcm]);
+          this.n=0;this.sq=0;
+        }
+        process([input]){
+          const x=input[0];
+          if(!this.live||!x)return this.live;
+          const b=new Float32Array(this.buf.length+x.length);
+          b.set(this.buf);b.set(x,this.buf.length);
+          let pos=this.pos;
+          for(;;){
+            let i=Math.floor(pos), p=Math.round((pos-i)*PHASES);
+            if(p===PHASES){p=0;i++}
+            if(i+this.half>=b.length)break;
+            const t=this.taps[p], at=i-this.half+1;
+            let y=0;
+            for(let k=0;k<t.length;k++)y+=t[k]*b[at+k];
+            y=Math.max(-1,Math.min(1,y));
+            this.out[this.n++]=Math.round(y*32767);this.sq+=y*y;
+            if(this.n===PIECE)this.emit();
+            pos+=this.step;
+          }
+          const drop=Math.max(0,Math.floor(pos)-this.half+1);
+          this.buf=b.slice(drop);this.pos=pos-drop;
+          return true;
+        }
+      });`;
+    async function localSource(lang,on,live){
+      let status;
+      try{status=voiceStatus=await voiceApi('status')}catch(e){throw voiceFail('connection')}
+      if(status.local.state!=='ready')throw voiceFail('model_missing');
+      if(!localHas(lang))throw voiceFail('language');
+      let stream, ctx, node, ws, ended=false, loudest=0;
+      const release=()=>{stream?.getTracks().forEach(t=>t.stop());if(ctx&&ctx.state!=='closed')ctx.close().catch(()=>{})};
+      const over=()=>{const was=ended;ended=true;release();return was};
+      const cancel=()=>{if(over())return;if(ws?.readyState===1)ws.send('{"type":"cancel"}');ws?.close()};
+      const fail=(code,detail)=>{if(!over()){ws?.close();on.error(code,detail)}};
+      try{
+        // The engine levels the volume itself, and playback is stopped, so only
+        // noise suppression is left to the browser.
+        try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:true,autoGainControl:false}})}
+        catch(e){throw micFail(e)}
+        if(!live()){release();return null}
+        stream.getAudioTracks()[0].onended=()=>fail('mic_lost');
+        ctx=new AudioContext();
+        const url=URL.createObjectURL(new Blob([MIC_WORKLET],{type:'text/javascript'}));
+        await ctx.audioWorklet.addModule(url).finally(()=>URL.revokeObjectURL(url));
+        if(ctx.state==='suspended')await ctx.resume();
+      }catch(e){release();throw e}
+      // Sound is captured from here on. What is said before the socket and
+      // the model are ready is kept and sent afterwards.
+      const queue=[];
+      node=new AudioWorkletNode(ctx,'mic',{numberOfOutputs:0,channelCount:1,channelCountMode:'explicit'});
+      let flushed;
+      const drained=new Promise(r=>flushed=r);
+      node.port.onmessage=({data})=>{
+        if(data.done){flushed();return}
+        if(ended)return;
+        loudest=Math.max(loudest,data.rms);
+        on.level(ringLevel(data.rms));
+        ws.readyState===1?ws.send(data.pcm):queue.push(data.pcm);
+      };
+      ws=new WebSocket(apiBase().replace(/^http/,'ws')+'/api/voice');
+      ws.onopen=()=>{
+        ws.send(JSON.stringify({type:'start',backend:'local',language:localLang(lang)}));
+        queue.splice(0).forEach(p=>ws.send(p));
+      };
+      ws.onmessage=({data})=>{
+        if(ended)return;
+        const m=JSON.parse(data);
+        if(m.type==='ready')on.ready();
+        else if(m.type==='transcript')on.text(m.committed,m.tail);
+        else if(m.type==='final'){over();on.end(m.text,m.reason)}
+        else if(m.type==='error')fail(m.code,m.message);
+      };
+      ws.onclose=()=>fail('connection');
+      ctx.createMediaStreamSource(stream).connect(node);
+      setTimeout(()=>{if(!ended&&live()&&loudest<1e-4)toast(voiceMessages.silent(),true,6500)},5000);
+      return {cancel,async stop(){
+        if(ended)return;
+        node.port.postMessage('flush');
+        await Promise.race([drained,new Promise(r=>setTimeout(r,250))]);
+        release();
+        const end=()=>{if(!ended)ws.send('{"type":"stop"}')};
+        ws.readyState===0?ws.addEventListener('open',end):ws.readyState===1&&end();
+      }};
+    }
+
+    // ── Source: Browser ──
+    function speechVendor(){
+      const brands=(navigator.userAgentData?.brands||[]).map(b=>b.brand).join(' ');
+      if(/Edge/.test(brands))return 'Microsoft';
+      if(/Google Chrome/.test(brands))return 'Google';
+      if(/^((?!chrome|android).)*safari/i.test(navigator.userAgent))return 'Apple';
+      return 'your browser\'s maker';
+    }
+    // 'available' | 'downloadable' | 'downloading' | 'unavailable' for
+    // recognition on this device. Browsers without the check have no such mode.
+    async function onDeviceState(options){
+      if(!SpeechRec.available)return 'unavailable';
+      try{return await SpeechRec.available(options)}catch(_){return 'unavailable'}
+    }
+    function resetVoiceConsent(){
+      store('ss_voice_consent',null);syncVoiceUI();
+      toast('You will be asked again');
+    }
+    // Returns 'online', 'install', 'local' or null (closed).
+    function askVoiceConsent(canInstall){
+      const dlg=$('voiceDialog'), who=esc(speechVendor());
+      dlg.innerHTML=`<h2 id="voiceDialogTitle">Where should your voice go?</h2>
+        <p>This browser is not set up to recognize speech on this device. Choose how to continue.</p>
+        <button class="v-choice" type="button" value="local"><b>SearchWala Local <span class="tag accent">Recommended</span></b><small>Private: your voice stays on this computer. ${voiceStatus?.local?.state==='ready'?'Ready to use.':'Needs one 560 MB download.'}</small></button>
+        ${canInstall?'<button class="v-choice" type="button" value="install"><b>Browser, on this device</b><small>Private: the browser downloads a language pack first.</small></button>':''}
+        <button class="v-choice" type="button" value="online"><b>Browser, online</b><small>Your voice may be sent to ${who} to be turned into text, under their privacy policy. SearchWala does not receive the audio. This choice is remembered; you can undo it in Settings.</small></button>
+        <button class="modal-btn modal-btn-ghost" type="button" value="" style="width:100%;margin-top:6px">Cancel</button>`;
+      return new Promise(done=>{
+        dlg.returnValue='';
+        dlg.onclose=()=>done(dlg.returnValue||null);
+        dlg.querySelectorAll('button').forEach(b=>b.onclick=()=>dlg.close(b.value));
+        dlg.showModal();
+      });
+    }
+    // The browser's recognizer has its own microphone access, so the level
+    // ring needs a second one. Where that can disturb recognition (phones,
+    // Safari) the ring pulses instead.
+    async function levelMeter(on){
+      const shared=matchMedia('(pointer:coarse)').matches||speechVendor()==='Apple';
+      if(shared){$('micBtn').classList.add('pulse');return ()=>{}}
+      let stream;
+      try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){throw micFail(e)}
+      const ctx=new AudioContext(), a=ctx.createAnalyser(), buf=new Float32Array(1024);
+      a.fftSize=1024;ctx.createMediaStreamSource(stream).connect(a);
+      const timer=setInterval(()=>{a.getFloatTimeDomainData(buf);on.level(ringLevel(Math.sqrt(buf.reduce((s,v)=>s+v*v,0)/buf.length)))},60);
+      return ()=>{clearInterval(timer);stream.getTracks().forEach(t=>t.stop());ctx.close().catch(()=>{})};
+    }
+    async function browserSource(lang,on,live){
+      if(!SpeechRec)throw voiceFail('unsupported');
+      const options={langs:[lang],processLocally:true,quality:'dictation'};
+      const state=await onDeviceState(options);
+      let onDevice=state==='available';
+      if(!onDevice&&store('ss_voice_consent')!=='1'){
+        if(!voiceStatus)await voiceApi('status').then(s=>voiceStatus=s,()=>{});
+        if(!live())return null;
+        const choice=await askVoiceConsent(state!=='unavailable');
+        if(!choice||!live())return null;
+        if(choice==='local'){
+          store('ss_voice_backend','local');
+          document.querySelector('[name=voiceBackend][value=local]').checked=true;
+          syncVoiceUI();
+          return localSource(lang,on,live);
+        }
+        if(choice==='install'){
+          toast('Downloading the language pack…',false,5000);
+          if(!await SpeechRec.install(options).catch(()=>false))throw voiceFail('pack');
+          onDevice=true;
+        }else{store('ss_voice_consent','1');syncVoiceUI()}
+      }
+      if(!live())return null;
+      const stopMeter=await levelMeter(on);
+      if(!live()){stopMeter();return null}
+
+      const rec=new SpeechRec();
+      rec.lang=lang;rec.continuous=true;rec.interimResults=true;
+      if('processLocally' in rec)rec.processLocally=onDevice;
+      // Browsers end a session on their own after a pause. `earlier` holds
+      // the text of finished sessions while the next one starts.
+      let earlier='', settled='', tail='', ended=false, stopping=null, quick=0, began=0;
+      const opened=Date.now();
+      let lastWord=opened;
+      const over=()=>{ended=true;clearInterval(clock);stopMeter()};
+      const stop=reason=>{if(!stopping){stopping=reason;try{rec.stop()}catch(_){rec.onend()}}};
+      const clock=setInterval(()=>{
+        if(Date.now()-opened>VOICE_MAX_MS)stop('limit');
+        else if(Date.now()-lastWord>VOICE_SILENCE_MS)stop('silence');
+      },1000);
+      const start=()=>{began=Date.now();settled=tail='';rec.start()};
+      rec.onstart=()=>on.ready();
+      rec.onresult=e=>{
+        if(ended)return;
+        settled=tail='';
+        for(const r of e.results)r.isFinal?settled=glue(settled,r[0].transcript):tail=glue(tail,r[0].transcript);
+        lastWord=Date.now();quick=0;
+        const committed=glue(earlier,settled);
+        on.text(committed,glue(committed,tail).slice(committed.length));
+      };
+      rec.onerror=e=>{
+        if(ended||e.error==='no-speech'||e.error==='aborted')return;
+        const code={'not-allowed':'denied','audio-capture':'no_mic','network':'network','service-not-allowed':'not_allowed','language-not-supported':'language'}[e.error];
+        over();on.error(code||'failed',e.message||e.error);
+      };
+      rec.onend=()=>{
+        if(ended)return;
+        earlier=glue(glue(earlier,settled),tail);
+        if(stopping){over();on.end(earlier,stopping);return}
+        // A session that keeps ending at once is broken, not pausing.
+        quick=Date.now()-began<800?quick+1:0;
+        if(quick>=4){over();on.error('network');return}
+        try{start()}catch(e){over();on.error('failed',e.message)}
+      };
+      try{start()}catch(e){over();throw voiceFail('failed',e.message)}
+      return {stop:()=>stop('stopped'),cancel(){if(ended)return;over();rec.abort()}};
+    }
+
+    // ═══ Improve query ═══
+    // Rewrites the text in the box with the user's AI model and leaves it
+    // there for review. Esc, Ctrl+Z or the same button brings the original back.
+    function setImproved(v){
+      improved=v;
+      const b=$('improveBtn');
+      b.innerHTML=improving?`<span class="spinner" style="display:inline-block;width:13px;height:13px"></span><span>Improving…</span>`:v?`${icon('undo')}<span>Undo</span>`:`${icon('wand')}<span>Improve query</span>`;
+      b.title=improving?'Cancel (Esc)':v?'Bring back the original text (Esc)':'Fix voice-typing mistakes and sharpen the question with your AI model';
+      b.setAttribute('aria-label',improving?'Cancel improving':v?'Undo improvement':'Improve query');
+      dom.composer.classList.toggle('improving',!!improving);
+      dom.queryInput.readOnly=!!improving;
+      queryTextChanged();
+    }
+    // Goes through the browser's edit history, so Ctrl+Z works too.
+    function replaceQuery(text){
+      const el=dom.queryInput;
+      writingQuery=true;
+      el.focus();el.select();
+      if(!document.execCommand('insertText',false,text))el.value=text;
+      writingQuery=false;
+      queryTextChanged();
+    }
+    function undoImprove(){
+      if(improving){improving.abort();return}
+      if(!improved)return;
+      const {original}=improved;
+      replaceQuery(original);
+      setImproved(null);
+    }
+    async function improveQuery(){
+      if(improving||improved){undoImprove();return}
+      if(dictation)await stopDictation();
+      const original=dom.queryInput.value, query=original.trim();
+      if(!query)return;
+      const llm=llmSettings();
+      if(!llm){toast('Add your AI model in Settings to improve questions',true,5000);openSettings();return}
+      const ctl=improving=new AbortController();
+      setImproved(null);
+      let text=null, error=null;
+      try{
+        const res=await fetch(apiBase()+'/api/improve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query,llm}),signal:ctl.signal});
+        const data=await res.json().catch(()=>({}));
+        if(res.ok)text=data.query;else error=data.error||'the server answered '+res.status;
+      }catch(e){if(e.name!=='AbortError')error='SearchWala could not be reached'}
+      improving=null;
+      setImproved(null);
+      if(error){toast('Could not improve the text: '+error,true,6500);return}
+      if(text===null){dom.queryInput.focus();return}
+      if(text===query){toast('Already looks good');dom.queryInput.focus();return}
+      replaceQuery(text);
+      setImproved({original});
+    }
+
     // ═══ Keyboard ═══
     dom.queryInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();runSearch()}});
     dom.stopBtn?.addEventListener('click',cancelRequest);
@@ -2284,11 +2930,16 @@
       if(e.key==='Escape'){
         if(!$('modeMenu').classList.contains('hidden')){$('modeMenu').classList.add('hidden');dom.modePickerBtn?.setAttribute('aria-expanded','false');return}
         if(!$('categoryMenu').classList.contains('hidden')){$('categoryMenu').classList.add('hidden');dom.categoryBtn?.setAttribute('aria-expanded','false');return}
+        if($('voiceDialog').open)return; // closes itself
+        if(!$('voiceMenu').classList.contains('hidden')){toggleVoiceMenu(false);return}
         if(!dom.settingsDrawer.classList.contains('hidden')){closeSettings();return}
+        if(dictation){cancelDictation();return}
+        if(improving||improved){undoImprove();return}
         if(document.body.classList.contains('sources-open')&&window.innerWidth<RIGHT_DOCK_BP){toggleSourcesPanel(false,false);return}
         if(document.body.classList.contains('side-open')&&window.innerWidth<LEFT_DOCK_BP){toggleSidebar(false,false);return}
         if(inflight){cancelRequest();return}
       }
+      if(e.ctrlKey&&e.shiftKey&&e.code==='Space'){e.preventDefault();if(!e.repeat)toggleDictation();return}
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='b'){e.preventDefault();toggleSidebar();return}
       if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='s'){e.preventDefault();toggleSourcesPanel();return}
       if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='o'){e.preventDefault();newChat();return}
@@ -2300,6 +2951,7 @@
     // ═══ Init ═══
     renderSuggestions();
     loadSettings();
+    initVoice();
     // Left sidebar open on desktop unless the user explicitly closed it; Right Sources sidebar starts closed until toggled or results arrive.
     {
       let side=null;
