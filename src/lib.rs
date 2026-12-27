@@ -23,6 +23,7 @@ pub mod llm;
 pub mod mcp;
 pub mod models;
 pub mod modes;
+pub mod polish;
 pub mod proxy_pool;
 pub mod query_intel;
 pub mod ranking;

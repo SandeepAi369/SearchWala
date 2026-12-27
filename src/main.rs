@@ -677,7 +677,7 @@ async fn improve_handler(
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
     let failed = |code, e: String| (code, Json(serde_json::json!({ "error": e })));
     let llm = llm::prepare_config(body.llm).map_err(|e| failed(StatusCode::BAD_REQUEST, e))?;
-    match copilot::polish_query(&body.query, llm).await {
+    match polish::polish_query(&body.query, llm).await {
         Ok(query) => Ok(Json(serde_json::json!({ "query": query }))),
         Err(e) => Err(failed(StatusCode::BAD_GATEWAY, e)),
     }
