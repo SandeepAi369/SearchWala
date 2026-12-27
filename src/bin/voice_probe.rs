@@ -133,7 +133,7 @@ fn main() {
             }
         }
         let t = Instant::now();
-        let got = rec.finish().to_string();
+        let got = rec.finish();
         finals.push(t.elapsed().as_secs_f64() * 1e3);
         audio += samples.len() as f64 / 16.0;
         if let Some(want) = want {

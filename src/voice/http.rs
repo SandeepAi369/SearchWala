@@ -253,6 +253,7 @@ mod tests {
     use super::super::model::ModelFile;
     use super::*;
     use futures::{SinkExt, StreamExt};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Ws};
 
     /// Accepts requests without an Origin, as the real guard does for GET.
@@ -262,7 +263,11 @@ mod tests {
 
     async fn server() -> String {
         let dir = std::env::temp_dir().join("sw-voice-http-none");
-        let voice = Voice::new(ModelStore::new(ModelFile::nemotron_q5(), dir), guard);
+        serve(ModelStore::new(ModelFile::nemotron_q5(), dir)).await
+    }
+
+    async fn serve(model: Arc<ModelStore>) -> String {
+        let voice = Voice::new(model, guard);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(l, routes(voice)).await });
@@ -345,5 +350,73 @@ mod tests {
             let e = first_event(&addr, own, std::slice::from_ref(&message)).await;
             assert_eq!(e.unwrap()["code"], code, "{message:?}");
         }
+    }
+
+    /// The model is 560 MB: only the Download button may fetch it.
+    #[tokio::test]
+    async fn only_the_download_request_fetches_the_model() {
+        // Stands in for the download site and counts every request.
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = hits.clone();
+        let site = Router::new().fallback(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+            async { StatusCode::NOT_FOUND }
+        });
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/m", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, site).await });
+
+        let dir = std::env::temp_dir().join(format!("sw-voice-{}-opt-in", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = ModelFile {
+            name: "m.gguf",
+            url,
+            bytes: 10,
+            sha256: "00".into(),
+        };
+        let addr = serve(ModelStore::new(file, dir.clone())).await;
+        let client = wreq::Client::new();
+        let call = async |method: &str, path: &str| {
+            let url = format!("http://{addr}/api/voice/{path}");
+            let r = client.request(method.parse().unwrap(), url);
+            let r = r.header("origin", "http://own.page").send().await.unwrap();
+            assert_eq!(r.status().as_u16(), 200, "{method} {path}");
+            let body = r.text().await.unwrap();
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()["local"]["state"].clone()
+        };
+
+        for (method, path) in [
+            ("GET", "status"),
+            ("GET", "status"),
+            ("POST", "model/cancel"),
+            ("DELETE", "model"),
+            ("GET", "status"),
+        ] {
+            for (backend, code) in [
+                ("local", "model_missing"),
+                ("browser", "backend_unavailable"),
+            ] {
+                let start = Ws::text(format!(r#"{{"type":"start","backend":"{backend}"}}"#));
+                let e = first_event(&addr, Some("http://own.page"), &[start]).await;
+                assert_eq!(e.unwrap()["code"], code);
+            }
+            assert_eq!(call(method, path).await, "needs_download");
+        }
+        // A download would run in the background, so give one time to show.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(!dir.exists());
+
+        // The same check does notice a real download.
+        call("POST", "model").await;
+        for _ in 0..200 {
+            if hits.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        call("POST", "model/cancel").await;
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

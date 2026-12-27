@@ -8,11 +8,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::backend::{VoiceError, SAMPLE_RATE};
-use super::decoder::{Decoder, DecoderState};
+use super::backend::{Transcript, VoiceError, SAMPLE_RATE};
+use super::decoder::Decoder;
 use super::encoder::{Encoder, EncoderState};
 use super::gain::Gain;
 use super::gguf::Gguf;
+use super::listener::Listener;
 use super::mel::{MelStream, MelTables, BANDS};
 use super::pool::Pool;
 
@@ -54,7 +55,8 @@ impl Engine {
         }))
     }
 
-    /// Start a recording. `language` is a tag such as `hi-IN`, or `auto`.
+    /// Start a recording. `language` is a tag such as `hi-IN`, or `auto` for
+    /// Hindi and English.
     pub fn record(
         self: &Arc<Self>,
         language: &str,
@@ -63,7 +65,7 @@ impl Engine {
         let mut pool = Pool::new(threads);
         Ok(Recording {
             engine: self.clone(),
-            decoder: self.decoder.start(&mut pool, language)?,
+            listener: Listener::new(&self.decoder, &mut pool, language)?,
             encoder: self.encoder.start(),
             gain: Gain::default(),
             mel: MelStream::default(),
@@ -81,7 +83,7 @@ pub struct Recording {
     /// Mel frames waiting for a full step.
     pending: Vec<f32>,
     encoder: EncoderState,
-    decoder: DecoderState,
+    listener: Listener,
 }
 
 impl Recording {
@@ -102,24 +104,21 @@ impl Recording {
                 .encoder
                 .step(&mut self.pool, &mut self.encoder, &self.pending[..need]);
             self.pending.drain(..need);
-            e.decoder.push(&mut self.pool, &mut self.decoder, &x);
+            self.listener.push(&e.decoder, &mut self.pool, &x);
             steps += 1;
         }
     }
 
     /// The user stopped: push enough silence for the last words to come out.
-    pub fn finish(&mut self) -> &str {
+    pub fn finish(&mut self) -> String {
         let frames = 2 * (self.engine.lookahead + 1);
         self.push(&vec![0.0; frames * SAMPLE_RATE * 80 / 1000]);
-        self.text()
+        let t = self.transcript();
+        (t.committed + &t.tail).trim().to_string()
     }
 
-    /// Everything recognized so far. Only ever grows.
-    pub fn text(&self) -> &str {
-        self.decoder.text()
-    }
-
-    pub fn detected_language(&self) -> Option<&str> {
-        self.decoder.detected_language()
+    /// Everything recognized so far.
+    pub fn transcript(&self) -> Transcript {
+        self.listener.transcript()
     }
 }

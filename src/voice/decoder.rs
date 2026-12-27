@@ -11,7 +11,7 @@
 
 use super::backend::VoiceError;
 use super::gguf::Gguf;
-use super::kernels::{axpy, QInput, QMat};
+use super::kernels::{axpy, log_softmax_max, QInput, QMat};
 use super::pool::Pool;
 
 /// Stops a frame from emitting forever on unusual input.
@@ -67,18 +67,34 @@ pub struct DecoderState {
     memory: Vec<(Vec<f32>, Vec<f32>)>,
     predicted: Vec<f32>,
     text: String,
-    detected: Option<String>,
+    /// Log-probability of every decision so far.
+    score: f32,
+    /// Frames since the last piece was emitted.
+    quiet: usize,
     tmp: QInput,
 }
 
 impl DecoderState {
+    /// Text since the last `next_sentence`, usually with a leading space.
     pub fn text(&self) -> &str {
-        self.text.trim_start()
+        &self.text
     }
 
-    /// The language the model reported, in automatic mode.
-    pub fn detected_language(&self) -> Option<&str> {
-        self.detected.as_deref()
+    /// How sure the model is of this text in its language. Comparable only
+    /// between decoders that heard the same frames.
+    pub fn score(&self) -> f32 {
+        self.score
+    }
+
+    pub fn quiet_frames(&self) -> usize {
+        self.quiet
+    }
+
+    /// Hand over the text and count the score afresh, but keep the
+    /// predictor's memory: a decoder that starts anew misses short sentences.
+    pub fn next_sentence(&mut self) -> String {
+        self.score = 0.0;
+        std::mem::take(&mut self.text)
     }
 }
 
@@ -145,7 +161,8 @@ impl Decoder {
             memory: self.lstm.iter().map(|_| (zeros(), zeros())).collect(),
             predicted: Vec::new(),
             text: String::new(),
-            detected: None,
+            score: 0.0,
+            quiet: 0,
             tmp: QInput::default(),
         };
         // Before any speech the predictor sees "blank", which embeds to zero.
@@ -190,6 +207,7 @@ impl Decoder {
         let x = self.joint_enc.run(pool, &x, &mut s.tmp);
 
         for frame in x.chunks_exact(self.joint_enc.w.rows()) {
+            s.quiet += 1;
             for _ in 0..MAX_PER_FRAME {
                 let both: Vec<f32> = frame
                     .iter()
@@ -197,9 +215,8 @@ impl Decoder {
                     .map(|(a, b)| (a + b).max(0.0))
                     .collect();
                 let logits = self.joint_out.run(pool, &both, &mut s.tmp);
-                let best = (0..logits.len())
-                    .max_by(|&a, &b| logits[a].total_cmp(&logits[b]))
-                    .unwrap_or(self.blank);
+                let (best, log) = log_softmax_max(&logits);
+                s.score += log;
                 if best == self.blank {
                     break;
                 }
@@ -210,12 +227,11 @@ impl Decoder {
     }
 
     fn emit(&self, s: &mut DecoderState, piece: usize) {
+        s.quiet = 0;
         let p = &self.pieces[piece];
-        match p.strip_prefix('<').and_then(|p| p.strip_suffix('>')) {
-            // Tags such as <hi-IN> name the language; they are not text.
-            Some(tag) if tag != "unk" => s.detected = Some(tag.to_string()),
-            Some(_) => {}
-            None => s.text.push_str(&p.replace('\u{2581}', " ")),
+        // Tags such as <hi-IN> and <unk> are not text.
+        if !(p.starts_with('<') && p.ends_with('>')) {
+            s.text.push_str(&p.replace('\u{2581}', " "));
         }
     }
 }

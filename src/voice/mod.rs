@@ -10,6 +10,7 @@ mod gain;
 mod gguf;
 pub mod http;
 mod kernels;
+mod listener;
 pub mod local;
 mod mel;
 pub mod model;

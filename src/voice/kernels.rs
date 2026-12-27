@@ -174,6 +174,23 @@ vectorized! {
 }
 
 vectorized! {
+    /// The largest value's index and its log-probability among all of `x`.
+    pub fn log_softmax_max(x: &[f32]) -> (usize, f32) {
+        let max = x.iter().fold(f32::NEG_INFINITY, |m, &v| if v > m { v } else { m });
+        let mut sums = [0f32; 16];
+        let (chunks, rest) = x.as_chunks::<16>();
+        for c in chunks {
+            for i in 0..16 {
+                sums[i] += exp::<FMA>(c[i] - max);
+            }
+        }
+        let rest: f32 = rest.iter().map(|v| exp::<FMA>(v - max)).sum();
+        let at = x.iter().position(|&v| v == max).unwrap_or(0);
+        (at, -(sums.iter().sum::<f32>() + rest).ln())
+    }
+}
+
+vectorized! {
     /// Normalize one frame to mean 0 and variance 1, then scale and shift.
     pub fn layer_norm(x: &[f32], gain: &[f32], bias: &[f32], out: &mut [f32]) {
         let mut sums = [0f32; 16];
@@ -540,6 +557,12 @@ mod tests {
         let mut s = vec![1.0, 2.0, 3.0, 1000.0];
         softmax(&mut s);
         assert!((s[3] - 1.0).abs() < 1e-6 && s.iter().all(|v| v.is_finite()));
+
+        let logits: Vec<f32> = noise(100, 5);
+        let mut p = logits.clone();
+        softmax(&mut p);
+        let (at, log) = log_softmax_max(&logits);
+        assert!(p.iter().all(|&v| v <= p[at]) && (log - p[at].ln()).abs() < 1e-4);
 
         let x = noise(64, 9);
         let mut y = vec![0.0; 64];

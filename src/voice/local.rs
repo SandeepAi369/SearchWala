@@ -176,20 +176,15 @@ impl SpeechSession for LocalSession {
     async fn push(&mut self, samples: &[f32]) -> Result<Option<Transcript>, VoiceError> {
         let samples = samples.to_vec();
         self.work(move |r| {
-            let before = r.text().len();
+            let before = r.transcript();
             r.push(&samples);
-            // The engine never revises what it has written, so the text
-            // changed exactly when it grew, and none of it is tentative.
-            (r.text().len() != before).then(|| Transcript {
-                committed: r.text().to_string(),
-                tail: String::new(),
-            })
+            Some(r.transcript()).filter(|now| *now != before)
         })
         .await
     }
 
     async fn finish(mut self: Box<Self>) -> Result<String, VoiceError> {
-        self.work(|r| r.finish().trim_end().to_string()).await
+        self.work(Recording::finish).await
     }
 }
 
