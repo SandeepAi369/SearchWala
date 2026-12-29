@@ -41,13 +41,9 @@ any LLM or none.
   VS Code, Gemini CLI, Codex and more.
 - **Private by default.** It runs on your machine with no account, telemetry or
   search API key. Chats are saved locally and your LLM key stays in your browser.
-- **Voice typing and Improve query.** Dictate into the search box using your
-  browser (default; asks before sending audio online), an opt-in private local
-  pure-Rust engine (Nemotron 3.5 ASR 0.6B, 560 MB download, ~500 MB RAM while
-  active), or your own `/audio/transcriptions` service (OpenAI, Groq, or
-  self-hosted). **Improve query** rewrites rough questions with your configured
-  AI model while preserving your language, script, and numbers. See the
-  [voice typing reference](docs/REFERENCE.md#voice-typing-and-improve-query).
+- **Speak your question.** [Voice typing](docs/REFERENCE.md#voice-typing-and-improve-query)
+  works through your browser, a private engine on your machine, or a speech model
+  of your choice. **Improve query** sharpens rough wording with your own LLM.
 
 ## Screenshots
 

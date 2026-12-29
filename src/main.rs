@@ -70,16 +70,17 @@ fn params_from(
 // Conversations: every turn is saved around the pipeline
 // =============================================================================
 
-/// Requests from the SearchWala page itself: no Origin header (same-origin
-/// GET) or an Origin naming this host, and — while bound to loopback — a
-/// loopback Host, which also defeats DNS rebinding. CORS is permissive for
-/// the search API, so without this any website could read saved
-/// conversations from http://localhost:8000.
+/// True when only this machine can reach the server.
 fn is_loopback_bind(bind_host: &str) -> bool {
     bind_host.eq_ignore_ascii_case("localhost")
         || matches!(bind_host, "127.0.0.1" | "::1" | "[::1]")
 }
 
+/// Requests from the SearchWala page itself: no Origin header (same-origin
+/// GET) or an Origin naming this host, and — while bound to loopback — a
+/// loopback Host, which also defeats DNS rebinding. CORS is permissive for
+/// the search API, so without this any website could read saved
+/// conversations from http://localhost:8000.
 fn from_own_page(headers: &axum::http::HeaderMap, loopback_bind: bool) -> bool {
     let host = headers
         .get(axum::http::header::HOST)
