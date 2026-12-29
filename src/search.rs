@@ -968,8 +968,8 @@ fn fuse_and_select_candidates(
         // Order included domain buckets by their best candidate's score so the
         // strongest matching included domain always takes rank #1.
         by_inc_domain.sort_by(|a, b| {
-            let sa = a.front().map(&selection_score).unwrap_or(f64::NEG_INFINITY);
-            let sb = b.front().map(&selection_score).unwrap_or(f64::NEG_INFINITY);
+            let sa = a.front().map(selection_score).unwrap_or(f64::NEG_INFINITY);
+            let sb = b.front().map(selection_score).unwrap_or(f64::NEG_INFINITY);
             sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
         });
 
