@@ -127,8 +127,8 @@ The `-v` volume keeps your saved chats when the container is replaced.
 
 **Add an AI model (optional):** Settings → choose a provider → paste a key →
 pick a model. Supported: OpenAI, Anthropic, Gemini, Groq, Cerebras, DeepSeek,
-xAI, OpenRouter, Together, Fireworks, SambaNova, NVIDIA NIM, **Ollama** (local,
-no key) and any OpenAI-compatible server.
+xAI, OpenRouter, Together, Fireworks, SambaNova, NVIDIA NIM, AI API
+(aiapi.network), **Ollama** (local, no key) and any OpenAI-compatible server.
 
 **Use it from code:**
 

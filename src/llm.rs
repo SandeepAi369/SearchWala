@@ -429,6 +429,7 @@ const KNOWN_PROVIDERS: &[&str] = &[
     "mistral",
     "sambanova",
     "nvidia_nim",
+    "aiapi_network",
 ];
 
 /// Remove the caller's key from any text that may be shown or logged.
@@ -507,6 +508,10 @@ fn default_provider_for(provider: &str) -> ProviderInfo {
         "nvidia_nim" => ProviderInfo {
             format: ApiFormat::OpenAiCompatible,
             base_url: "https://integrate.api.nvidia.com/v1/".to_string(),
+        },
+        "aiapi_network" => ProviderInfo {
+            format: ApiFormat::OpenAiCompatible,
+            base_url: "https://api.aiapi.network/v1/".to_string(),
         },
         // Default: treat as OpenAI-compatible
         _ => ProviderInfo {
@@ -2884,6 +2889,15 @@ mod tests {
         assert_eq!(
             build_chat_url(&resolve_provider(&o).unwrap(), "m", false),
             "https://llm.example.com/v1/chat/completions"
+        );
+    }
+
+    #[test]
+    fn aiapi_network_uses_its_own_endpoint() {
+        let c = prepare_config(user_cfg("aiapi_network", "k", "m", None)).unwrap();
+        assert_eq!(
+            build_chat_url(&resolve_provider(&c).unwrap(), "m", false),
+            "https://api.aiapi.network/v1/chat/completions"
         );
     }
 
