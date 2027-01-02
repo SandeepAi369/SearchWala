@@ -718,6 +718,7 @@
           <option value="fireworks">Fireworks AI</option>
           <option value="sambanova">SambaNova</option>
           <option value="nvidia_nim">NVIDIA NIM</option>
+          <option value="aiapi_network">AI API (aiapi.network)</option>
         </select>
       </div>
       <div class="field"><label for="apiKey">API key</label><input id="apiKey" type="password" placeholder="sk-…" autocomplete="off" /><div class="hint">Stored in this browser only; sent to your provider with each search. Not needed for Ollama or other local servers.</div></div>
@@ -860,6 +861,7 @@
       fireworks:{base:'https://api.fireworks.ai/inference/v1',model:'accounts/fireworks/models/llama-v3p1-70b-instruct'},
       sambanova:{base:'https://api.sambanova.ai/v1',model:'Meta-Llama-3.1-70B-Instruct'},
       nvidia_nim:{base:'https://integrate.api.nvidia.com/v1',model:'meta/llama-3.1-70b-instruct'},
+      aiapi_network:{base:'https://api.aiapi.network/v1',model:'gpt-6.1-terra'},
     };
 
     function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
